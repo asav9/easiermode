@@ -34,9 +34,13 @@ about them. Most are checked automatically; this list explains the messages.
   lamellae or tissue is several times higher. Use your incident value; question it only if it is LOWER than the
   estimate.
 - Raw-count (uint8) movies need a gain reference; `easiermode gain` converts a Gatan `.dm4`. The motion-correction
-  log must not say `gain_path = null`.
+  log must not say `gain_path = null`. A gain given as `.mrc` also works (`--gain <file>.mrc`).
 - Tilt axis: easiermode always passes a fixed axis to AreTomo3 (default -84.2; set yours with
   `easiermode init --tilt-axis`). Without a fixed axis AreTomo3 can search the full range and distort tomograms.
+- Running `easiermode init` again on an existing project rewrites `easiermode.yaml` (the old file is kept as
+  `.bak_<time>`). Give every option again: without `--keep` the keep list is reset to `null` and the project
+  would cover all tilt series. Read the `[4] ... These lines change (old -> new)` block of the dry-run first.
+  Edits you made by hand in the yaml (for example `segment: input`, `slurm: partition`) can be reset by it.
 
 ## Alignment (AreTomo3)
 - AreTomo3 can pick the 180-degree direction for some tilt series even with a fixed axis, so part of the dataset
@@ -98,6 +102,13 @@ about them. Most are checked automatically; this list explains the messages.
 - Per-movie CTF numbers can all sit at the fit limit; the tilt-series CTF resolution in the XML is the useful one.
 - Denoise: run iso, n2n and ddw separately on the same reconstruction and compare; do not chain them. Use the
   raw (not denoised) tomograms for subtomogram averaging.
+- Segmentation input: `segment: input:` in `easiermode.yaml` is `raw` (default) or `denoised`. For small particles
+  in noisy tomograms `denoised` is worth trying; the easymode examples also
+  segment from the denoised folder. Change it with `sed -i '/^segment:/,/^compute:/ s/input: raw/input: denoised/'
+  <work>/easiermode.yaml` after the last `init` (a new `init` resets it).
+- To add segmentation to tomograms you already have: `easiermode init` again with the same options plus `--keep`
+  and `--segment <feature>`, then `easiermode post --config <work>/easiermode.yaml --apply` (as a Slurm job on the
+  HPC). Denoising is not redone when `denoise.overwrite: false` and the denoised files exist.
 
 ## Cluster
 - Wall-time limit: submit a chain (`easiermode sbatch recon --chain N`). Every stage is logged in
@@ -106,3 +117,71 @@ about them. Most are checked automatically; this list explains the messages.
   too, so no GPU stays busy.
 - No GUIs and no `nohup ... &` on compute nodes; run in the foreground inside the job.
 - Share project folders with your lab's group (setgid), not a domain-wide group.
+- `ERROR: post is heavy GPU work and site is hpc: do not run it on a submit node` on a node that clearly has GPUs
+  (`nvidia-smi -L` works): the terminal is on a compute node (an `ssh` or desktop session) but not inside a
+  Slurm job. Check with `echo ${SLURM_JOB_ID:-none}`; `none` means easiermode treats it as a submit node, even
+  though `squeue` lists your own session. Run it as a batch job: `easiermode sbatch post --config <yaml> --apply`
+  (or `sbatch recon`), then submit the script it writes. `easiermode run` on such a terminal does the light
+  steps and writes the job scripts. Do not set `SLURM_JOB_ID` by hand to get past the check.
+- Generated job scripts name no partition: the NOTE easiermode prints says so, and the job may land on a node
+  without a GPU. Run `easiermode setup --apply` once inside a GPU session (it remembers that session's partition),
+  or `easiermode setup --partition <name> --apply`, or set `slurm.partition: <name>` in `easiermode.yaml` (the
+  partition your GPU nodes are in, see `sinfo`). A node cannot be part of the partition name
+  (`<partition>:<node>` is invalid); for one node submit with `sbatch --nodelist=<node> <script>`.
+- `slurm.exclusive` defaults to `true` (`#SBATCH --exclusive`: a whole free node, all its
+  GPUs). On a node where you already have a session, or for a 2-tomogram test, set `exclusive: false` in the yaml
+  first. When GPUs are not a Slurm resource (`sinfo` shows GRES `null`) `slurm.gres` stays `null`.
+- Patching a generated script with `sed`: a line added by `sed '/pattern/a text'` is not matched by a later
+  command in the same `sed` call, so chained `-e '/^#SBATCH --nodelist/a ...'` never fires. Use one `sed` call per
+  added line, and check the headers (`grep '^#SBATCH' <script>`) before submitting. Each `easiermode run` /
+  `easiermode sbatch` writes a NEW timestamped set of scripts (`..._<time>.sbatch` and `easiermode_chain_<time>.sh`);
+  older sets stay in `slurm/`, so patch, check and submit one set only.
+- `squeue` reason column (`%r`): for a waiting job it says why (`Resources`, `Priority`, `Dependency`). `None`
+  means nothing is holding the job back (running, or about to be scheduled). Resume jobs in a chain wait with
+  `Dependency` and are cancelled or end with "nothing to do" when job 1 finished.
+- A chain whose first job fails within a second (state `FAILED`, elapsed 00:00:00): read the first job's `.out` in
+  `<work>/slurm/`. Seen once without a determined cause; the next chain of the same project, submitted a few
+  minutes later, ran fine.
+
+## Calling easymode / WarpTools directly (segment, pick, export)
+Everything easiermode starts runs in the right env. When you call a tool yourself, the env is not set up for you.
+- `/bin/sh: ais: command not found` followed by `error running ais segment ...`: `easymode segment` and
+  `easymode pick` call `ais` through the shell. Called by its full path from outside the env,
+  `<tools>/envs/easymode/bin` is not on the PATH, and easymode still exits with code 0, so a following `&&` goes
+  on and no output folder exists. Put the env first on the PATH for that one command only:
+  `PATH=<tools>/envs/easymode/bin:$PATH easymode segment ...`. Do not `export` it into the terminal: `python`,
+  `pip` and `which` then come from the easymode env (`ModuleNotFoundError: No module named 'easiermode'`).
+  Better: let `easiermode post` do the segmentation.
+- Picking from the masks: `easymode pick <feature> --data segmented --output coordinates/<feature> --spacing <A>
+  --size <A^3>` (options also: `--threshold` default 128 on 0-255, `--binning`, `--filament`, `--twist`,
+  `--centroid`, `--min_particles`). It writes one `<ts>_10.00Apx__<feature>_coords.star` per tomogram and prints
+  `found N particles in total`. Start values for a small, densely packed complex (about 15 nm): `--spacing 100 --size 300000`, scaled from
+  the easymode ribosome example (`--size 2000000 --spacing 250`). Tune `--size` / `--spacing` / `--threshold` on your
+  own data; look at the masks over a denoised tomogram first (3dmod or napari).
+- Export for RELION, from the working folder, with WarpTools run in its own env:
+  `conda run -p <tools>/envs/warp --no-capture-output WarpTools ts_export_particles --settings
+  warp_tiltseries.settings --input_directory coordinates/<feature> --coords_angpix 10.0 --output_star
+  relion/<feature>/particles.star --output_angpix 5.0 --box 64 --diameter 180 --relative_output_paths --3d`.
+  `relion/<feature>/` then holds only `particles.star`: the images are in `<work>/warp_tiltseries/subtomo/<ts>/`
+  (`<ts>_<n>_5.00A.mrc` plus `..._ctf_5.00A.mrc`), and the star file refers to them as
+  `../../warp_tiltseries/subtomo/...`. Keep `relion/` and `warp_tiltseries/` together at the same relative
+  positions. A box of 64 at 5 A is a 320 A box. A particle of about 15 nm is only about 15 voxels wide at 10 A/px, so
+  for refinement export again at a finer pixel size.
+- 3dmod `could not open file`: wrong path (the tomograms are in `warp_tiltseries/reconstruction/` and
+  `denoised_<method>/`, not in the work folder itself). Open with the full path.
+
+## Python, conda and updating easiermode
+- `python -c "import easiermode ..."` can print `TypeError: expected str ... not NoneType` (`__file__` is `None`)
+  when the current folder holds a folder named `easiermode`: Python then imports that folder as a plain namespace
+  package instead of the installed one (the repo is often `.../easiermode/easiermode`). Run from another folder
+  and ignore the current directory: `cd ~ && python -I -c "import easiermode; print(easiermode.__file__)"`. For the
+  editable install, `pip show easiermode` prints `Editable project location`.
+- `which python` pointing into a tool env: the PATH was changed in this terminal (see above). Open a new terminal.
+- Updating easiermode: a `git clone` is updated with `git -C <easiermode> pull`; `git -C <easiermode> log -1`
+  shows which version you have. From a tarball (`easiermode-0.1.0-<date>.tar.gz`, root `easiermode/`): the version
+  number stays `0.1.0`, so `easiermode --version` cannot tell. Check that the update is applied with
+  `diff -rq -x __pycache__ -x '*.egg-info' <unpacked>/easiermode <your repo>`: no lines about differing files means
+  it is applied. Make a backup first without `tools/` and `models/`. The update copies files over the repo
+  and keeps `tools/` and `models/`.
+- A conda env can live outside `~/miniforge3` (the `conda env list` entry shows the path, for example in a lab
+  conda folder); activate it by name as usual.
