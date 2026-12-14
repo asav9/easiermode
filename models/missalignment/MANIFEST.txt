@@ -1,7 +1,7 @@
 # Pretrained MissAlignment models (easymode), downloaded 2026-12-04 with:
 #   MISS_ALIGNMENT_CACHE_DIR=<repo>/models/missalignment miss-alignment download-models
 # miss-alignment 0.3.0. Source: HuggingFace mgflast/easymode-v2 (missalignment). Citation: https://doi.org/10.64898/2026.05.19.726344
-# Weights (*.ckpt) are not stored in git; re-download with the command above. sha256:
+# Not stored in git (neither weights nor config); install_tools.sh downloads them with the command above. sha256:
 a270674a62438bc9d86dec80fbc1a06184cced3bf77be0eb6708af5048e7cd41  models/easymode-d4e9a07/inference_config.yaml
 3300aa840f8872d81942e5aaecf24a7a8f2ece5c285191c8285c7281d7660629  models/easymode-d4e9a07/iter1/model.ckpt
 ac90e9ad4499f2fec49f43c232a4ae5e3eda48513fc12749d5b20f3687ba85d1  models/easymode-d4e9a07/iter2/model.ckpt

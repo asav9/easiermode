@@ -10,8 +10,9 @@ dist/
 *.tiff
 *.eer
 *.dm4
-# model weights stay out of git (see models/missalignment/MANIFEST.txt for source + sha256)
+# pretrained models stay out of git: install_tools.sh downloads them (source + sha256: models/missalignment/MANIFEST.txt)
 *.ckpt
+models/missalignment/models/
 
 # personal Claude notes of one user
 CLAUDE.local.md

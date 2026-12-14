@@ -31,9 +31,9 @@ Names of the authors and organizations of these tools (in particular of the BSD-
 MissAlignment) are used in this repository only to name and cite their tools. They do not endorse or promote
 easiermode, and easiermode is not part of, or made by the authors of, any of these tools.
 
-`models/missalignment/models/easymode-d4e9a07/inference_config.yaml` is a copy of the configuration file of the
-pretrained easymode MissAlignment models (HuggingFace `mgflast/easymode-v2`), kept unchanged; its source and
-checksum are in `models/missalignment/MANIFEST.txt`. The model weights are not included.
+The pretrained easymode MissAlignment models (HuggingFace `mgflast/easymode-v2`) are not included, neither the
+weights nor their configuration file: `scripts/install_tools.sh` downloads them from their source into
+`models/missalignment/`. `models/missalignment/MANIFEST.txt` records the source and the checksums.
 
 ## Modifications to GPL-3.0 code (record of changes)
 
