@@ -367,8 +367,8 @@ What each step does and what to expect:
 - **4f. recon** without `--apply` checks the whole run without running it. Expect: a `Settings` block with your
   values and `RESULT: dry-run`. `warp_wrapper.py is not patched` -> 4e.
 
-Wrong value in the project (e.g. the dose)? Run the init line again with the right value (it rewrites the
-project file), or edit that line in `<work>/easiermode.yaml` with a text editor.
+Wrong value in the project (e.g. the dose)? Run init again with `--src`, `--work` and just that option (values
+and edits by hand you do not give again are kept and listed), or edit that line in `<work>/easiermode.yaml`.
 From here on the commands below use `$P` for `<work>/easiermode.yaml` (by hand: `P=<work>/easiermode.yaml`;
 in chat mode write the full path instead).
 

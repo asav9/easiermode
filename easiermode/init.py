@@ -137,6 +137,69 @@ def _keep_written_gain(old, new):
     return re.sub(r'^  gain:.*$', lambda m: g.group(0), new, count=1, flags=re.M)
 
 
+# init options -> the config lines they set. On a re-run, a line whose option is not given keeps its old value.
+_OPTION_LINES = {
+    ('', 'site'): 'site', ('project', 'name'): 'name', ('project', 'raw_root'): 'raw_root',
+    ('acquisition', 'apix'): 'apix', ('acquisition', 'dose_per_tilt'): 'dose',
+    ('acquisition', 'tilt_axis'): 'tilt_axis', ('acquisition', 'thickness'): 'thickness',
+    ('acquisition', 'gain_ref'): 'gain', ('acquisition', 'gain'): 'gain',
+    ('link', 'keep_list'): 'keep',
+    ('denoise', 'enabled'): 'denoise', ('denoise', 'method'): 'denoise', ('denoise', 'output'): 'denoise_out',
+    ('segment', 'enabled'): 'segment', ('segment', 'features'): 'segment', ('segment', 'output'): 'segment_out',
+    ('missalignment', 'mode'): 'missalignment',
+}
+# always written fresh: the version, the folders of this run, and the tools from the user settings (easiermode setup)
+_ALWAYS_NEW = {('', 'easiermode_version'), ('project', 'src'), ('project', 'work'), ('missalignment', 'model_cache')}
+_ALWAYS_NEW_SECTIONS = {'envs'}
+
+
+def _config_lines(text):
+    """{(section, key): line} for the 'key: value' lines of a config text ('' = top level)."""
+    out, section = {}, ''
+    for line in text.split('\n'):
+        top = re.match(r'^([A-Za-z_]\w*):\s*(.*)$', line)
+        sub = re.match(r'^  ([A-Za-z_]\w*):', line)
+        if top:
+            value = top.group(2).split('#')[0].strip()
+            if value:
+                out[('', top.group(1))] = line
+                section = ''
+            else:
+                section = top.group(1)
+        elif sub and section:
+            out[(section, sub.group(1))] = line
+    return out
+
+
+def _keep_old_values(old, new, given):
+    """Running init again must not undo what the user set before. Every config line whose init option is not
+    given now keeps its old value, and so does every line no option sets (edits by hand, e.g. segment.input,
+    slurm.partition, compute.gpus). Returns (text, [keys kept with a value other than the new default])."""
+    if old is None:
+        return new, []
+    old_lines = _config_lines(old)
+    out, kept, section = [], [], ''
+    for line in new.split('\n'):
+        top = re.match(r'^([A-Za-z_]\w*):\s*(.*)$', line)
+        sub = re.match(r'^  ([A-Za-z_]\w*):', line)
+        key = None
+        if top:
+            if top.group(2).split('#')[0].strip():
+                key, section = ('', top.group(1)), ''
+            else:
+                section = top.group(1)
+        elif sub and section:
+            key = (section, sub.group(1))
+        if key and key in old_lines and key not in _ALWAYS_NEW and key[0] not in _ALWAYS_NEW_SECTIONS:
+            opt = _OPTION_LINES.get(key)
+            if opt is None or opt not in given:
+                if old_lines[key].split('#')[0].strip() != line.split('#')[0].strip():
+                    kept.append('.'.join(k for k in key if k))
+                line = old_lines[key]
+        out.append(line)
+    return '\n'.join(out), kept
+
+
 def _changed_lines(old, new):
     """Pairs (old line, new line) that differ, ignoring the creation date and values filled in by later steps."""
     def norm(t):
@@ -162,6 +225,8 @@ def _changed_lines(old, new):
 def run_init(src, work, name=None, raw_root=None, site=None, apply=False, missalignment=None,
              apix=None, dose=None, gain=None, keep=None, denoise=None, segment=None,
              denoise_out=None, segment_out=None, tilt_axis=None, thickness=None):
+    site_given, name_given, raw_root_given, gain_given = site, name, raw_root, gain
+    segment_given = segment
     from .settings import load_settings, SettingsError
     try:
         user = load_settings()
@@ -246,6 +311,12 @@ def run_init(src, work, name=None, raw_root=None, site=None, apply=False, missal
                                   date=datetime.date.today().isoformat(), ma_mode=ma_mode,
                                   apix=apix, dose=dose, gain_ref=gain, keep=keep, denoise=denoise,
                                   segment=segment, denoise_out=denoise_out, segment_out=segment_out)
+    given = {k for k, v in (('site', site_given), ('name', name_given), ('raw_root', raw_root_given),
+                            ('apix', apix), ('dose', dose), ('tilt_axis', tilt_axis), ('thickness', thickness),
+                            ('gain', gain_given), ('keep', keep), ('denoise', denoise), ('segment', segment_given),
+                            ('denoise_out', denoise_out), ('segment_out', segment_out),
+                            ('missalignment', missalignment)) if v is not None}
+    text, kept = _keep_old_values(old_text, text, given)
     text = _keep_written_gain(old_text, text)
 
     log('')
@@ -286,6 +357,8 @@ def run_init(src, work, name=None, raw_root=None, site=None, apply=False, missal
     if old_text is not None:
         changed = _changed_lines(old_text, text)
         log('')
+        if kept:
+            log('[4] kept from the existing config (option not given now): %s' % ', '.join(kept))
         if not changed:
             log('[4] %s already exists with the same values: nothing to change.' % target)
         else:

@@ -37,10 +37,11 @@ about them. Most are checked automatically; this list explains the messages.
   log must not say `gain_path = null`. A gain given as `.mrc` also works (`--gain <file>.mrc`).
 - Tilt axis: easiermode always passes a fixed axis to AreTomo3 (default -84.2; set yours with
   `easiermode init --tilt-axis`). Without a fixed axis AreTomo3 can search the full range and distort tomograms.
-- Running `easiermode init` again on an existing project rewrites `easiermode.yaml` (the old file is kept as
-  `.bak_<time>`). Give every option again: without `--keep` the keep list is reset to `null` and the project
-  would cover all tilt series. Read the `[4] ... These lines change (old -> new)` block of the dry-run first.
-  Edits you made by hand in the yaml (for example `segment: input`, `slurm: partition`) can be reset by it.
+- Running `easiermode init` (or `easiermode run`) again on an existing project keeps what you set before: every
+  value whose option you do not give again, and your edits by hand in `easiermode.yaml` (for example
+  `segment: input`, `slurm: partition`). The line `[4] kept from the existing config` lists them; the old file is
+  kept as `.bak_<time>`. To change a value, give its option (`--segment off`, `--thickness 3000`, ...). Before
+  this fix (2026-12-14) init reset them (keep list, hand edits): check the yaml of projects re-initialised before that.
 
 ## Alignment (AreTomo3)
 - AreTomo3 can pick the 180-degree direction for some tilt series even with a fixed axis, so part of the dataset
@@ -105,9 +106,9 @@ about them. Most are checked automatically; this list explains the messages.
 - Segmentation input: `segment: input:` in `easiermode.yaml` is `raw` (default) or `denoised`. For small particles
   in noisy tomograms `denoised` is worth trying; the easymode examples also
   segment from the denoised folder. Change it with `sed -i '/^segment:/,/^compute:/ s/input: raw/input: denoised/'
-  <work>/easiermode.yaml` after the last `init` (a new `init` resets it).
-- To add segmentation to tomograms you already have: `easiermode init` again with the same options plus `--keep`
-  and `--segment <feature>`, then `easiermode post --config <work>/easiermode.yaml --apply` (as a Slurm job on the
+  <work>/easiermode.yaml` (a later `init` keeps it).
+- To add segmentation to tomograms you already have: `easiermode init` again with `--src`, `--work` and
+  `--segment <feature>` (everything else is kept), then `easiermode post --config <work>/easiermode.yaml --apply` (as a Slurm job on the
   HPC). Denoising is not redone when `denoise.overwrite: false` and the denoised files exist.
 
 ## Cluster

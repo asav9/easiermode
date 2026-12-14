@@ -208,3 +208,32 @@ def test_init_finds_gain_reference(tmp_path):
     work = str(tmp_path / 'work')
     assert cli.main(['init', '--src', str(raw), '--work', work, '--gain', 'none', '--apply']) == 0
     assert 'gain_ref: null' in open(os.path.join(work, 'easiermode.yaml')).read()
+
+
+def test_init_again_keeps_what_was_set_before(tmp_path, capsys):
+    """Seen by a lab user: init again (to add an option) reset --keep, segment.input and slurm.partition."""
+    import yaml
+    raw, work = str(tmp_path / 'raw'), str(tmp_path / 'work')
+    make_raw(raw)
+    keep = str(tmp_path / 'keep.txt')
+    open(keep, 'w').write('TS_1_ts_001\n')
+    base = ['init', '--src', raw, '--work', work, '--apix', '0.925', '--dose', '3.7']
+    assert cli.main(base + ['--keep', keep, '--denoise', 'iso', '--segment', 'membrane', '--thickness', '4000',
+                            '--apply']) == 0
+    cfg = os.path.join(work, 'easiermode.yaml')
+    text = open(cfg).read()
+    text = text.replace('  input: raw ', '  input: denoised ').replace('  partition: null ', '  partition: gpu_lab ')
+    open(cfg, 'w').write(text)                                              # edits by hand
+    capsys.readouterr()
+    assert cli.main(base + ['--missalignment', 'pretrained', '--apply']) == 0  # only a new option given
+    c = yaml.safe_load(open(cfg))
+    assert c['missalignment']['mode'] == 'pretrained'
+    assert c['link']['keep_list'] == keep and c['acquisition']['thickness'] == 4000
+    assert c['denoise']['enabled'] is True and c['denoise']['method'] == 'iso'
+    assert c['segment']['features'] == ['membrane'] and c['segment']['input'] == 'denoised'
+    assert c['slurm']['partition'] == 'gpu_lab'
+    assert 'kept from the existing config' in capsys.readouterr().out
+    assert cli.main(base + ['--segment', 'off', '--thickness', '3000', '--apply']) == 0  # given: changed
+    c = yaml.safe_load(open(cfg))
+    assert c['segment']['enabled'] is False and c['acquisition']['thickness'] == 3000
+    assert c['missalignment']['mode'] == 'pretrained' and c['link']['keep_list'] == keep
