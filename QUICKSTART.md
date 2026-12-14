@@ -17,6 +17,11 @@ Details and all options: `USER_GUIDE.md`.
 Below, `<easiermode>` is the absolute path of the easiermode folder. Replace every `<...>` with real paths.
 
 ## 1. Install (once per person)
+Using your lab's easiermode folder: skip the `git clone` line. Otherwise get easiermode first, into a folder with
+about 40 GB free (the tools go inside it later):
+```bash
+git clone https://github.com/barca2625EM/easiermode.git <easiermode>
+```
 Your own conda env for easiermode (about 3 min, 1 GB; on the HPC the login node is fine):
 ```bash
 conda env create -f <easiermode>/environment.yml -y
@@ -25,6 +30,9 @@ pip install -e <easiermode>
 easiermode --version
 ```
 Expect: `easiermode 0.1.0` (or newer) and `easiermode folder : <easiermode>`.
+
+Update later (your own clone; a lab's shared folder is updated by the person who installed it):
+`git -C <easiermode> pull`. Your tools and settings stay; no reinstall.
 
 The tools (WarpTools, easymode, AreTomo3, MissAlignment): already in `<easiermode>/tools` when your lab installed
 them; nothing to do. Nobody installed them yet: `USER_GUIDE.md` 3c (about 35 GB, 30-60 min, on a GPU machine).

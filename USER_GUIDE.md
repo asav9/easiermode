@@ -222,7 +222,7 @@ Expect: `conda --version` prints a version.
 is (do not copy it) and write its path instead of `~/easiermode` everywhere below. Otherwise get it with `git clone`.
 On the HPC put it on storage with about 40 GB free (the tools go inside it, 3c), not in a small home folder.
 ```bash
-git clone <easiermode repository URL> ~/easiermode
+git clone https://github.com/barca2625EM/easiermode.git ~/easiermode
 conda env create -f ~/easiermode/environment.yml -y
 conda activate easiermode
 pip install -e ~/easiermode
