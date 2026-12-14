@@ -1,0 +1,94 @@
+# Glossary — computer and coding terms for easiermode users
+
+Plain one-line explanations for cryo-ET people who are new to programming. Add new terms here (English only).
+
+## Reading the terminal prompt
+`(base) user@MACHINE:~$`
+- `(base)`: the conda environment that is active now
+- `user`: the account you are logged in as
+- `MACHINE`: the computer's name
+- `~`: where you are now (your home folder)
+- `$`: the terminal is waiting for a command
+
+## Computer basics
+- **OS (operating system)**: the base software that runs the whole computer (Windows, macOS, Linux)
+- **Linux / Ubuntu**: Linux is a kind of OS; Ubuntu is one distribution of it
+- **kernel**: two meanings
+  - OS kernel: the core of the OS, between hardware and programs
+  - Jupyter/Python kernel: the engine that runs your code and remembers earlier variables
+- **GUI vs CLI**: GUI = clicking with the mouse; CLI = typing commands
+- **terminal / shell / command**: the terminal is the text window, the shell (bash) reads what you type, `ls` and `cd` are commands
+- **path / directory**: a directory is a folder; a path is a file's address, like `/home/user/data/la11`
+- **PATH**: the list of folders the shell searches when you type a command; the first match wins
+- **sudo / root**: root is the administrator account; `sudo` runs one command as administrator (not allowed for us)
+- **keyring**: an encrypted safe for passwords (e.g. GNOME Keyring)
+
+## Installing and environments
+- **package / library**: ready-made code written by others (like a kit)
+- **apt**: Ubuntu's system-wide installer (needs sudo; we do not use it)
+- **pip / conda**: Python package installers; conda also manages Python versions and non-Python programs
+- **conda environment (env)**: a separate install space per tool, like a separate buffer per experiment, so versions do not clash; lives in your home, no sudo needed
+- **source .../conda.sh**: loads conda into the current terminal; needed when `conda` is "command not found"
+- **conda activate**: switches a terminal to one env (`conda activate easiermode`); the name in brackets in the prompt changes
+- **conda run**: runs one program inside an env without activating it (`conda run -n miss-alignment miss-alignment ...`)
+- **environment.yml**: the recipe of a conda env; `conda env create -f environment.yml` rebuilds the same env anywhere
+- **pip install -e . (editable install)**: installs a package by linking its folder; code changes take effect without reinstalling
+- **dependency**: another package your code needs to run
+- **environment variable**: a setting that programs read (e.g. `PATH`, `CUDA_VISIBLE_DEVICES`)
+- **~/.bashrc**: a settings file each new terminal reads; `conda init` adds a block there so `conda` works in new terminals
+
+## Managing code
+- **script**: a single code file (`.py`) meant to be run directly
+- **module**: one `.py` file inside a package, one part of its features
+- **package**: modules bundled with install information (`pyproject.toml`) so `pip install` can install them; easiermode is one package with one command, `easiermode`
+- **import**: using features of another module or package (`import numpy`)
+- **pyproject.toml**: the file with a package's name, version, dependencies and command names
+- **CLI command (entry point) / subcommand**: the terminal command a package installs; in `easiermode link`, `easiermode` is the command and `link` the subcommand
+- **config file**: values such as paths and pixel size kept outside the code (easiermode: `easiermode.yaml`)
+- **YAML**: an easy-to-read config format made of lines like `apix: 0.925`
+- **subprocess**: Python starting another program (easymode, WarpTools, AreTomo3, ...)
+- **wrapper**: code that calls another program for you; easymode's `warp_wrapper.py` wraps WarpTools
+- **dry-run**: shows what would happen without changing anything; easiermode does this unless you add `--apply`
+- **license**: the rules for how others may use public code (MIT, GPL, ...)
+- **git**: version control; keeps a history of changes like a lab notebook
+- **repo (repository)**: a project folder managed by git
+- **commit**: "save this state + a note"; you can always go back to it
+- **branch**: a separate line of changes, leaving the original untouched
+- **push / pull**: upload your commits to GitHub / download others' commits from GitHub
+- **GitHub**: a website that stores git repos
+- **clone**: download a copy of a repo (`git clone <url>`)
+- **vibe coding**: you describe what you want, the AI writes the code, you steer and check results; for science code, checking the results is always the human's job
+- **test (pytest)**: small automatic checks on fake data that the code does what it should; `python -m pytest`
+- **exit code**: the number a program leaves when it ends; 0 = success, 1 or more = a problem
+
+## Remote computing
+- **local vs remote**: the computer in front of you vs another computer reached over the network
+- **SSH**: a secure way to log in to a remote computer (`ssh <user>@<cluster login host>`)
+- **HPC / node / job**: HPC = a cluster of many computers; a node = one of them; a job = one computation
+- **scheduler (Slurm)**: the HPC manager that queues jobs and assigns nodes
+- **sbatch script**: the file you submit to Slurm (CPUs, memory, GPUs, time limit, command to run)
+- **partition / constraint / gres (Slurm)**: ways to get GPU nodes; `--partition` picks a group of nodes (often how GPU nodes are reached), `--constraint` picks nodes with a feature (only if the cluster defines one), `--gres=gpu:N` reserves N GPUs (only if the cluster has GPU GRES)
+- **exclusive (Slurm)**: `--exclusive` gives a job a whole node; no other job runs there while it runs. Used by easiermode sbatch jobs because this cluster does not count GPUs per job.
+- **GPU / CUDA**: a GPU is a chip for parallel computing; CUDA is NVIDIA's software for using it (Warp, AreTomo3, RELION)
+- **NVIDIA driver**: the system software that lets programs use the GPU; easiermode's tools need version 570 or newer
+
+## Cryo-ET processing terms used by easiermode
+- **gain reference**: an image that corrects the different sensitivity of each camera pixel; raw-count movies are multiplied by it
+- **orientation**: a gain image can be stored flipped relative to the movies: none / flipx (left-right) / flipy (up-down) / rot180
+- **correlation**: how similar two patterns are (-1 to 1); with the right orientation the raw average and 1/gain look alike
+- **binning (bin2)**: averaging 2x2 pixels into one; turns super-resolution pixels into counting pixels
+- **dose weighting**: down-weighting high-resolution information of tilts recorded after more electron dose (radiation damage); the dose value sets how strong it is, it does not change brightness
+- **incident dose / detector dose**: electrons sent onto the sample vs electrons that reach the camera; thick samples (with an energy filter) let fewer through
+- **Thon rings**: rings in the power spectrum caused by defocus; their spacing gives the defocus
+- **easymode iso denoise**: a pretrained network distilled from IsoNet2; removes noise and partly fills the missing wedge, no training needed
+- **segmentation (easymode segment)**: a pretrained network marks where one kind of structure is (membrane, ribosome, microtubule, ...) and writes a 3D mask per tomogram
+- **tta (test-time augmentation)**: the network looks at rotated/flipped copies and averages them; smoother but slower
+- **easiermode post**: runs the optional stages (validate, denoise, segment) on tomograms that already exist
+- **MissAlignment pretrained vs train**: pretrained uses the 8 easymode models as they are (minutes per tilt series); train fits new models to this dataset first (about 2 days)
+- **180-degree axis flip**: AreTomo3 sometimes reports the tilt axis as tilt_axis+180 for some tilt series; those tomograms come out mirrored. `easiermode axis` finds and rotates them back
+- **easiermode sbatch**: writes a Slurm job script for `recon` or `post`; you submit it with `sbatch <file>` on the HPC submit node
+- **job chain (`--chain N`)**: N Slurm jobs in a row; each later job starts only if the one before did not finish (Slurm `--dependency=afternotok`) and continues the run
+- **progress journal (`easiermode_progress.log`)**: one line per stage (START / DONE / STOP / FAIL) in the work folder, so it is known where a run stopped
+- **easiermode resume**: reads the progress journal and continues a stopped run after its last finished stage
+- **SIGTERM**: the "please stop" signal; Slurm sends it at the time limit or on `scancel`, shortly before killing the job
+- **user settings (`~/.easiermode/settings.yaml`)**: written once by `easiermode setup`: where your tools are (the raw data folder is given per project); `easiermode init` will not run without it

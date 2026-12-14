@@ -1,0 +1,21 @@
+__pycache__/
+*.pyc
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+# project data never goes into the repo
+*.mrc
+*.tif
+*.tiff
+*.eer
+*.dm4
+# model weights stay out of git (see models/missalignment/MANIFEST.txt for source + sha256)
+*.ckpt
+
+# personal Claude notes of one user
+CLAUDE.local.md
+docs/glossary_ko.md
+
+# tool install made by scripts/install_tools.sh (default location)
+tools/

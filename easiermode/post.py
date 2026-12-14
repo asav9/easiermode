@@ -1,0 +1,279 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Van Andel Institute. Free software under the GNU GPL v3 or later: see LICENSE and NOTICE.md.
+"""Optional stages after reconstruction: validate, easymode denoise, easymode segment.
+
+Switched on/off in easiermode.yaml (denoise.enabled, segment.enabled) or on the command line
+(easiermode recon --denoise/--no-denoise, --segment/--no-segment). `easiermode recon --apply` runs them
+right after a successful reconstruction; `easiermode post` runs them alone on existing tomograms.
+
+  validate   light: reads Warp XML/log files, writes <work>/validation/ (always after recon)
+  denoise    GPU: easymode denoise --method n2n|ddw|iso -> <work>/denoised_<method>/
+  segment    GPU: easymode segment <features> on raw or denoised tomograms -> <work>/segmented/
+
+easymode skips tomograms that already have an output file (unless overwrite: true), so a stopped
+run can simply be started again. Both run in the easymode env only: the warp env must not be on
+PATH (its CUDA/TensorFlow libraries break easymode's TensorFlow).
+"""
+
+import datetime
+import glob
+import os
+import shlex
+import time
+
+from .common import Log
+from .tools import list_gpus, resolve_env
+
+DENOISE_METHODS = ('n2n', 'ddw', 'iso')
+SEGMENT_INPUTS = ('raw', 'denoised')
+DENOISE_DEFAULTS = {'enabled': False, 'method': 'iso', 'output': None, 'overwrite': False, 'tta': 4}
+SEGMENT_DEFAULTS = {'enabled': False, 'features': ['membrane'], 'input': 'raw', 'output': 'segmented',
+                    'tta': 2, 'overwrite': False}
+
+
+class PostError(ValueError):
+    pass
+
+
+def _bool(v, name):
+    if isinstance(v, bool):
+        return v
+    if v is None:
+        return False
+    s = str(v).strip().lower()
+    if s in ('true', 'yes', 'on', '1'):
+        return True
+    if s in ('false', 'no', 'off', '0'):
+        return False
+    raise PostError('%s must be true or false, not %r' % (name, v))
+
+
+def post_settings(cfg, denoise=None, segment=None, method=None, ts=None):
+    """Merged settings for the post stages. denoise/segment: True/False from the command line, None = config.
+    method: denoise method from the command line (output then denoised_<method>/). ts: only these tilt series
+    (a name such as TS_14_ts_001 or a list of names; shell-style wildcards allowed)."""
+    d = dict(DENOISE_DEFAULTS)
+    d.update(cfg.get('denoise') or {})
+    g = dict(SEGMENT_DEFAULTS)
+    g.update(cfg.get('segment') or {})
+    d['enabled'] = _bool(d['enabled'], 'denoise.enabled') if denoise is None else bool(denoise)
+    g['enabled'] = _bool(g['enabled'], 'segment.enabled') if segment is None else bool(segment)
+    if method:
+        d['method'], d['output'] = method, None
+    d['method'] = str(d['method']).strip().lower()
+    if d['method'] not in DENOISE_METHODS:
+        raise PostError('denoise.method is %r; use one of: %s' % (d['method'], ', '.join(DENOISE_METHODS)))
+    d['output'] = d['output'] or 'denoised_%s' % d['method']
+    d['overwrite'] = _bool(d['overwrite'], 'denoise.overwrite')
+    d['tta'] = int(d['tta'])
+    if not 1 <= d['tta'] <= 16:
+        raise PostError('denoise.tta is %s; use 1-16' % d['tta'])
+    feats = g['features']
+    if isinstance(feats, str):
+        feats = feats.replace(',', ' ').split()
+    g['features'] = [str(f).strip() for f in (feats or []) if str(f).strip()]
+    if g['enabled'] and not g['features']:
+        raise PostError('segment.enabled is true but segment.features is empty (e.g. [membrane, ribosome])')
+    g['input'] = str(g['input']).strip().lower()
+    if g['input'] not in SEGMENT_INPUTS:
+        raise PostError('segment.input is %r; use raw or denoised' % g['input'])
+    g['overwrite'] = _bool(g['overwrite'], 'segment.overwrite')
+    g['tta'] = int(g['tta'])
+    work = cfg['project']['work']
+    apix = float((cfg.get('recon') or {}).get('tomo_apix', 10.0))
+    if isinstance(ts, str):
+        ts = [ts]
+    patterns = ['%s_%.2fApx.mrc' % (x, apix) for x in (ts or ['*'])]
+    gpus = (cfg.get('compute') or {}).get('gpus')
+    return {'work': work, 'denoise': d, 'segment': g, 'patterns': patterns, 'gpus': gpus,
+            'raw_dir': os.path.join('warp_tiltseries', 'reconstruction')}
+
+
+def _gpu_arg(gpus):
+    return ','.join(str(int(x)) for x in gpus)
+
+
+def denoise_command(p, gpus, pattern=None):
+    d = p['denoise']
+    cmd = 'easymode denoise --data %s --output %s --method %s --tta %d --gpu %s' % (
+        shlex.quote(os.path.join(p['raw_dir'], pattern or p['patterns'][0])), shlex.quote(d['output']), d['method'], d['tta'],
+        _gpu_arg(gpus))
+    return cmd + (' --overwrite' if d['overwrite'] else '')
+
+
+def segment_input_dir(p):
+    return p['denoise']['output'] if p['segment']['input'] == 'denoised' else p['raw_dir']
+
+
+def segment_command(p, gpus, pattern=None):
+    g = p['segment']
+    cmd = 'easymode segment %s --data %s --output %s --tta %d --gpu %s' % (
+        ' '.join(shlex.quote(f) for f in g['features']),
+        shlex.quote(os.path.join(segment_input_dir(p), pattern or p['patterns'][0])), shlex.quote(g['output']), g['tta'],
+        _gpu_arg(gpus))
+    return cmd + (' --overwrite' if g['overwrite'] else '')
+
+
+def _count(work, sub, patterns):
+    if isinstance(patterns, str):
+        patterns = [patterns]
+    return len(set(f for x in patterns for f in glob.glob(os.path.join(work, sub, x))))
+
+
+def clean_env(drop_dirs):
+    """os.environ copy with PATH / LD_LIBRARY_PATH entries inside drop_dirs removed (keeps warp off PATH)."""
+    env = dict(os.environ)
+    drops = [os.path.realpath(x).rstrip(os.sep) + os.sep for x in drop_dirs if x]
+    for key in ('PATH', 'LD_LIBRARY_PATH'):
+        if key in env:
+            keep = [x for x in env[key].split(os.pathsep)
+                    if x and not any((os.path.realpath(x).rstrip(os.sep) + os.sep).startswith(d) for d in drops)]
+            env[key] = os.pathsep.join(keep)
+    return env
+
+
+def plan(cfg, log, denoise=None, segment=None, after_recon=False, gpu_check=True, method=None, ts=None):
+    """Print what the post stages will do. Returns (settings, problems, warnings)."""
+    problems, warnings = [], []
+    try:
+        p = post_settings(cfg, denoise, segment, method, ts)
+    except (PostError, ValueError) as e:
+        return None, [str(e)], []
+    work = p['work']
+    gpu_lines = list_gpus() or []
+    p['gpu_list'] = p['gpus'] if p['gpus'] else list(range(len(gpu_lines)))
+    envs = cfg.get('envs') or {}
+    p['em_env'] = resolve_env(envs.get('easymode'))
+    p['warp_env'] = resolve_env(envs.get('warp'))
+    need_gpu = p['denoise']['enabled'] or p['segment']['enabled']
+    if need_gpu and not p['em_env']:
+        problems.append('easymode env not found: %s' % envs.get('easymode'))
+    if need_gpu and not p['gpu_list'] and gpu_check:
+        problems.append('no GPU found (nvidia-smi -L)')
+    n_raw = _count(work, p['raw_dir'], p['patterns'])
+    if not after_recon and need_gpu and n_raw == 0:
+        problems.append('no tomograms %s in %s' % (' '.join(p['patterns']), os.path.join(work, p['raw_dir'])))
+    if not after_recon and need_gpu and len(p['patterns']) > 1:
+        miss = [x for x in p['patterns'] if not _count(work, p['raw_dir'], x)]
+        if miss:
+            problems.append('no tomogram for: %s' % ', '.join(miss))
+    g = p['segment']
+    if g['enabled'] and g['input'] == 'denoised' and not p['denoise']['enabled'] \
+            and _count(work, p['denoise']['output'], p['patterns']) == 0:
+        problems.append('segment.input is denoised but denoise is off and %s/ is empty; turn denoise on or '
+                        'use segment.input: raw' % p['denoise']['output'])
+    gpus = p['gpu_list'] or [0]
+    log('After reconstruction (optional stages, switch in easiermode.yaml or with --denoise/--segment):')
+    log('    [validate  RUN ] easiermode validate --apply   (light; writes %s/validation/)' % work)
+    d = p['denoise']
+    if d['enabled']:
+        for x in p['patterns']:
+            log('    [denoise   RUN ] %s' % denoise_command(p, gpus, x))
+        log('                     method %s, output %s/, %s' % (
+            d['method'], d['output'], 'existing files overwritten' if d['overwrite'] else 'existing files kept'))
+        n_done = _count(work, d['output'], p['patterns'])
+        if n_done and not d['overwrite']:
+            warnings.append('%d tomograms already in %s/ are kept and not redone; if the reconstruction changed, '
+                            'set denoise.overwrite: true or rename that folder' % (n_done, d['output']))
+    else:
+        log('    [denoise   skip] (denoise.enabled: false)')
+    if g['enabled']:
+        for x in p['patterns']:
+            log('    [segment   RUN ] %s' % segment_command(p, gpus, x))
+        log('                     features %s on %s tomograms, output %s/' % (
+            ', '.join(g['features']), g['input'], g['output']))
+    else:
+        log('    [segment   skip] (segment.enabled: false)')
+    if need_gpu:
+        log('    cost: GPU %s; about 3 min per tomogram for denoise (tta 4) and about 1-3 min per tomogram per feature for '
+            'segment (%d tomograms now)' % (gpus, n_raw))
+    return p, problems, warnings
+
+
+def run_stages(cfg, p, log_path):
+    """Run validate, denoise, segment in that order (after plan() found no problems). Returns exit code."""
+    from .recon import Runner, conda_sh_for
+    from .validate import run_validate
+    work = p['work']
+    with open(log_path, 'a') as fh:
+        fh.write('\n==== easiermode post: validate ====\n')
+    print('')
+    print('==== validate ====')
+    rc_val = run_validate(cfg, apply=True, show=10)
+    if rc_val not in (0, None):
+        print('WARNING: validate ended with code %s (the tomograms are not affected; continuing)' % rc_val)
+    if not (p['denoise']['enabled'] or p['segment']['enabled']):
+        return 0
+    conda_sh = conda_sh_for(p['em_env'])
+    if not conda_sh:
+        print('ERROR: conda.sh not found for env %s' % p['em_env'])
+        return 1
+    runner = Runner(work, log_path, [p['em_env']], conda_sh)
+    runner.env = clean_env([p['warp_env']])
+    gpus = p['gpu_list']
+    rc = 0
+    try:
+        if p['denoise']['enabled']:
+            runner.say('')
+            runner.say('==== denoise (easymode env only, warp env removed from PATH) ====')
+            code = 0
+            for x in p['patterns']:
+                code = code or runner.run(denoise_command(p, gpus, x))[0]
+            n = _count(work, p['denoise']['output'], p['patterns'])
+            runner.say('denoised tomograms in %s/: %d' % (p['denoise']['output'], n))
+            if code or n == 0:
+                runner.say('ERROR: denoise failed (exit %d); segment is not started.' % code)
+                return 1
+        if p['segment']['enabled']:
+            runner.say('')
+            runner.say('==== segment: %s ====' % ', '.join(p['segment']['features']))
+            code = 0
+            for x in p['patterns']:
+                code = code or runner.run(segment_command(p, gpus, x))[0]
+            n = len(glob.glob(os.path.join(work, p['segment']['output'], '*.mrc')))
+            runner.say('files in %s/: %d' % (p['segment']['output'], n))
+            if code or n == 0:
+                runner.say('ERROR: segment failed (exit %d).' % code)
+                rc = 1
+    except KeyboardInterrupt:
+        runner.say('STOPPED by the user (Ctrl+C). Run easiermode post --apply to continue; finished files are kept.')
+        rc = 130
+    finally:
+        runner.close()
+    return rc
+
+
+def run_post(cfg, apply=False, denoise=None, segment=None, method=None, ts=None):
+    """easiermode post: validate + denoise + segment on tomograms that already exist."""
+    log = Log()
+    work = cfg['project']['work']
+    stamp = datetime.datetime.now().strftime('%Y%m%d_%H%M%S')
+    log_path = os.path.join(work, 'easiermode_post_%s.log' % stamp)
+    log.header('post', 'APPLY' if apply else 'DRY-RUN', config=cfg.get('_path', '?'), work=work,
+               log=log_path if apply else '(dry-run: no log file)')
+    log('')
+    p, problems, warnings = plan(cfg, log, denoise, segment, method=method, ts=ts)
+    log('')
+    for w in warnings:
+        log('WARNING: %s' % w)
+    for x in problems:
+        log('ERROR: %s' % x)
+    if problems:
+        log('RESULT: problems found. Nothing was run.')
+        return 1
+    if not apply:
+        log('RESULT: dry-run. Nothing was run. Re-run with --apply to start.')
+        return 0
+    log.append_to(log_path)
+    t0 = time.time()
+    from . import progress
+    progress.catch_sigterm()
+    try:
+        rc = progress.phase(os.path.abspath(os.path.expanduser(work)), 'post', lambda: run_stages(cfg, p, log_path))
+    except KeyboardInterrupt:
+        rc = 130
+    msg = 'easiermode post finished with code %d after %.1f h. Log: %s' % (rc, (time.time() - t0) / 3600, log_path)
+    print(msg)
+    with open(log_path, 'a') as fh:
+        fh.write(msg + '\n')
+    return rc

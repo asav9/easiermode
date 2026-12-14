@@ -1,0 +1,13 @@
+# Pretrained MissAlignment models (easymode), downloaded 2026-12-04 with:
+#   MISS_ALIGNMENT_CACHE_DIR=<repo>/models/missalignment miss-alignment download-models
+# miss-alignment 0.3.0. Source: HuggingFace mgflast/easymode-v2 (missalignment). Citation: https://doi.org/10.64898/2026.05.19.726344
+# Weights (*.ckpt) are not stored in git; re-download with the command above. sha256:
+a270674a62438bc9d86dec80fbc1a06184cced3bf77be0eb6708af5048e7cd41  models/easymode-d4e9a07/inference_config.yaml
+3300aa840f8872d81942e5aaecf24a7a8f2ece5c285191c8285c7281d7660629  models/easymode-d4e9a07/iter1/model.ckpt
+ac90e9ad4499f2fec49f43c232a4ae5e3eda48513fc12749d5b20f3687ba85d1  models/easymode-d4e9a07/iter2/model.ckpt
+de1437a43498f1f162b5b47334efc6e2aa27d5c079b0483a9960aba97d2c5178  models/easymode-d4e9a07/iter3/model.ckpt
+4e5aa05cda52020fc12f7293fa8adca9ef9d7adce952cbae3464c433ce47e930  models/easymode-d4e9a07/iter4/model.ckpt
+5a71eac38fea237f2cd7d2e5d89b340990c770bb26404e316bcfa5c4e394916d  models/easymode-d4e9a07/iter5/model.ckpt
+58ca43829cc1b392074ae0480348e4c889811637036f5bbb9885e53628ccfb62  models/easymode-d4e9a07/iter6/model.ckpt
+91ebf7c44030b2ba9c4008dc6b868d609cec74d6b2e696f7a0b21edf51ddad6f  models/easymode-d4e9a07/iter7/model.ckpt
+53fc8da26ecb78c700c21f92803292de32c28b06711dcab5cf036883c0851b98  models/easymode-d4e9a07/iter8/model.ckpt

@@ -1,0 +1,19 @@
+general:
+  data_directory: /path/to/warp_tiltseries/
+  model_run_directory: /path/to/easymode_missalignment/
+  apply_ctf: False
+  iteration_settings:
+    - { downsample: 3, alignment: anchoring }
+    - { downsample: 2, alignment: anchoring }
+    - { downsample: 1, alignment: global }
+    - { downsample: 1, alignment: global }
+    - { downsample: 1, alignment: [3, 3] }
+    - { downsample: 1, alignment: [3, 3] }
+    - { downsample: 1, alignment: [3, 3] }
+    - { downsample: 1, alignment: [3, 3] }
+  seed: 45132
+
+tilt_series_alignment:
+  patch_size: 96
+  patch_overlap: 0.1
+  batch_size: 32

@@ -1,0 +1,210 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Van Andel Institute. Free software under the GNU GPL v3 or later: see LICENSE and NOTICE.md.
+"""Tests for v0.1 (init, link, link --check, status) on a small synthetic raw-data folder."""
+
+import os
+
+import pytest
+
+from easiermode import cli
+from easiermode.link import classify_mdoc, frame_basename
+
+MDOC = (
+    "PixelSpacing = 0.925\r\n"
+    "[T = SerialEM: Tilt axis angle = 84.3, binning = 1]\r\n"
+    "{sections}"
+)
+SECTION = (
+    "[ZValue = {z}]\r\n"
+    "TiltAngle = {angle}\r\n"
+    "ExposureTime = 0.5\r\n"
+    "DoseRate = 12.0\r\n"
+    "ExposureDose = 0\r\n"
+    "NumSubFrames = 20\r\n"
+    "SubFramePath = X:\\Krios\\data\\{movie}\r\n\r\n"
+)
+
+
+def make_raw(root, n_ts=2, n_tilts=3, drop_movie=False, numbers=None):
+    """Flat raw folder like the Krios one: ts mdocs, junk mdocs, tilt movies, tgt files."""
+    os.makedirs(root)
+    for t in numbers or range(1, n_ts + 1):
+        name = 'TS_%d_ts_%03d' % (t, t)
+        secs = ''
+        for z in range(n_tilts):
+            movie = '%s_tilt_%03d_angle_%s_%.1f.tif' % (name, z + 1, name, z * 3.0)
+            if not (drop_movie and t == 1 and z == 0):
+                open(os.path.join(root, movie), 'w').close()
+            secs += SECTION.format(z=z, angle=z * 3.0, movie=movie)
+        with open(os.path.join(root, name + '.mrc.mdoc'), 'w', newline='') as fh:
+            fh.write(MDOC.format(sections=secs))
+    for junk in ('TS_1_tgt_001.mrc.mdoc', 'TS_1_tgt_001_view.mrc.mdoc', 'full.mrc.mdoc~'):
+        open(os.path.join(root, junk), 'w').close()
+    open(os.path.join(root, 'TS_1_tgt_001.mrc'), 'w').close()
+
+
+@pytest.fixture
+def project(tmp_path):
+    raw = str(tmp_path / 'raw')
+    work = str(tmp_path / 'work')
+    make_raw(raw)
+    assert cli.main(['init', '--src', raw, '--work', work, '--raw-root', raw, '--site', 'workstation', '--apply']) == 0
+    return raw, work, os.path.join(work, 'easiermode.yaml')
+
+
+def test_helpers():
+    assert frame_basename('X:\\a\\b\\m.tif') == 'm.tif'
+    assert frame_basename('/a/b/m.tif') == 'm.tif'
+    assert classify_mdoc('TS_1_ts_001.mrc.mdoc')[0]
+    assert not classify_mdoc('TS_1_tgt_001.mrc.mdoc')[0]
+    assert not classify_mdoc('TS_1_ts_001_view.mrc.mdoc')[0]
+    assert not classify_mdoc('x_ts_001.mrc.mdoc~')[0]
+
+
+def test_init_dry_run_writes_nothing(tmp_path):
+    raw = str(tmp_path / 'raw')
+    make_raw(raw)
+    work = str(tmp_path / 'work')
+    assert cli.main(['init', '--src', raw, '--work', work, '--raw-root', raw]) == 0
+    assert not os.path.exists(work)
+
+
+def test_init_again_same_values_is_ok_new_values_overwrite_with_backup(project, capsys):
+    raw, work, cfg = project
+    assert cli.main(['init', '--src', raw, '--work', work, '--raw-root', raw, '--site', 'workstation',
+                     '--apply']) == 0
+    assert 'already identical' in capsys.readouterr().out
+    before = open(cfg).read()
+    assert cli.main(['init', '--src', raw, '--work', work, '--raw-root', raw, '--site', 'workstation',
+                     '--dose', '3.7']) == 0                                 # dry-run: shows the change only
+    assert open(cfg).read() == before and '+ ' in capsys.readouterr().out
+    assert cli.main(['init', '--src', raw, '--work', work, '--raw-root', raw, '--site', 'workstation',
+                     '--dose', '3.7', '--apply']) == 0
+    assert '3.7' in open(cfg).read()
+    backups = [f for f in os.listdir(work) if f.startswith('easiermode.yaml.bak_')]
+    assert len(backups) == 1 and open(os.path.join(work, backups[0])).read() == before
+
+
+def test_init_refuses_work_inside_raw(tmp_path):
+    raw = str(tmp_path / 'raw')
+    make_raw(raw)
+    assert cli.main(['init', '--src', raw, '--work', os.path.join(raw, 'w'), '--raw-root', raw, '--apply']) == 1
+
+
+def test_link_dry_run_then_apply_then_check(project):
+    raw, work, cfg = project
+    raw_before = sorted(os.listdir(raw))
+    assert cli.main(['link', '--config', cfg]) == 0
+    assert not os.path.exists(os.path.join(work, 'raw_frames'))           # dry-run wrote nothing
+
+    assert cli.main(['link', '--config', cfg, '--apply']) == 0
+    frames = sorted(os.listdir(os.path.join(work, 'raw_frames')))
+    assert len(frames) == 6
+    for f in frames:
+        p = os.path.join(work, 'raw_frames', f)
+        assert os.path.islink(p) and os.readlink(p) == os.path.join(raw, f)
+    mdocs = sorted(os.listdir(os.path.join(work, 'mdoc_clean')))
+    assert mdocs == ['TS_1_ts_001.mrc.mdoc', 'TS_2_ts_002.mrc.mdoc']
+    text = open(os.path.join(work, 'mdoc_clean', mdocs[0]), newline='').read()
+    assert '\r' not in text and 'X:\\' not in text and 'SubFramePath = TS_1_ts_001_tilt_001' in text
+
+    # raw folder untouched
+    assert sorted(os.listdir(raw)) == raw_before
+    assert cli.main(['link', '--config', cfg, '--check']) == 0
+    # second apply is a no-op (everything already correct)
+    assert cli.main(['link', '--config', cfg, '--apply']) == 0
+    assert cli.main(['status', '--config', cfg]) == 0
+
+
+def test_link_refuses_missing_frames(tmp_path):
+    raw = str(tmp_path / 'raw')
+    work = str(tmp_path / 'work')
+    make_raw(raw, drop_movie=True)
+    assert cli.main(['init', '--src', raw, '--work', work, '--raw-root', raw, '--apply']) == 0
+    cfg = os.path.join(work, 'easiermode.yaml')
+    assert cli.main(['link', '--config', cfg, '--apply']) == 1
+    assert not os.path.exists(os.path.join(work, 'raw_frames'))
+    assert cli.main(['link', '--config', cfg, '--apply', '--skip-incomplete']) == 0
+    assert os.listdir(os.path.join(work, 'mdoc_clean')) == ['TS_2_ts_002.mrc.mdoc']
+
+
+def test_check_detects_broken_and_foreign_links(project):
+    raw, work, cfg = project
+    assert cli.main(['link', '--config', cfg, '--apply']) == 0
+    fd = os.path.join(work, 'raw_frames')
+    victim = sorted(os.listdir(fd))[0]
+    os.remove(os.path.join(fd, victim))                                   # simulate a lost link
+    assert cli.main(['link', '--config', cfg, '--check']) == 1
+
+
+def test_link_conflict_is_not_overwritten(project):
+    raw, work, cfg = project
+    assert cli.main(['link', '--config', cfg, '--apply']) == 0
+    fd = os.path.join(work, 'raw_frames')
+    name = sorted(os.listdir(fd))[0]
+    os.remove(os.path.join(fd, name))
+    os.symlink('/somewhere/else.tif', os.path.join(fd, name))
+    assert cli.main(['link', '--config', cfg, '--apply']) == 1
+    assert os.readlink(os.path.join(fd, name)) == '/somewhere/else.tif'
+
+
+def test_link_pads_mixed_ts_numbers(tmp_path):
+    raw = str(tmp_path / 'raw')
+    work = str(tmp_path / 'work')
+    make_raw(raw, numbers=(1, 10))
+    raw_before = sorted(os.listdir(raw))
+    assert cli.main(['init', '--src', raw, '--work', work, '--raw-root', raw, '--apply']) == 0
+    cfg = os.path.join(work, 'easiermode.yaml')
+    assert cli.main(['link', '--config', cfg, '--apply']) == 0
+    assert sorted(os.listdir(os.path.join(work, 'mdoc_clean'))) == ['TS_01_ts_001.mrc.mdoc', 'TS_10_ts_010.mrc.mdoc']
+    fd = os.path.join(work, 'raw_frames')
+    for f in os.listdir(fd):
+        assert f.startswith(('TS_01_ts_001_tilt_', 'TS_10_ts_010_tilt_'))
+        assert os.path.exists(os.path.join(fd, f))                       # link resolves to the raw movie
+    one = [f for f in os.listdir(fd) if f.startswith('TS_01')][0]
+    assert os.readlink(os.path.join(fd, one)) == os.path.join(raw, one.replace('TS_01_', 'TS_1_'))
+    text = open(os.path.join(work, 'mdoc_clean', 'TS_01_ts_001.mrc.mdoc')).read()
+    assert 'SubFramePath = TS_01_ts_001_tilt_001_angle_TS_01_ts_001_' in text and 'TS_1_' not in text
+    assert sorted(os.listdir(raw)) == raw_before                        # raw names unchanged
+    assert cli.main(['link', '--config', cfg, '--check']) == 0
+
+
+def test_link_pads_with_keep_list_of_raw_or_new_names(tmp_path):
+    raw = str(tmp_path / 'raw')
+    make_raw(raw, numbers=(1, 2, 10))
+    for i, keep_name in enumerate(('TS_1_ts_001', 'TS_01_ts_001')):
+        work = str(tmp_path / ('work%d' % i))
+        keep = str(tmp_path / ('keep%d.txt' % i))
+        open(keep, 'w').write(keep_name + '\n')
+        assert cli.main(['init', '--src', raw, '--work', work, '--raw-root', raw, '--keep', keep, '--apply']) == 0
+        assert cli.main(['link', '--config', os.path.join(work, 'easiermode.yaml'), '--apply']) == 0
+        assert os.listdir(os.path.join(work, 'mdoc_clean')) == ['TS_01_ts_001.mrc.mdoc']
+
+
+def test_link_refuses_leftover_mdocs_from_an_earlier_link(project):
+    raw, work, cfg = project
+    assert cli.main(['link', '--config', cfg, '--apply']) == 0
+    open(os.path.join(work, 'mdoc_clean', 'TS_9_ts_009.mrc.mdoc'), 'w').write('x')
+    assert cli.main(['link', '--config', cfg, '--apply']) == 1
+
+
+def test_init_finds_gain_reference(tmp_path):
+    import time as _t
+    from easiermode.init import find_gain
+    raw = tmp_path / 'session' / 'grid_8'
+    make_raw(str(raw))
+    assert find_gain(str(raw))[0] is None
+    old = tmp_path / 'session' / 'SuperCDSRef_old.dm4'
+    old.write_text('x')
+    assert find_gain(str(raw))[0] == str(old)                         # in the parent folder
+    new = tmp_path / 'session' / 'SuperCDSRef_new.dm4'
+    new.write_text('x')
+    os.utime(old, (_t.time() - 1000, _t.time() - 1000))
+    g, note, warns = find_gain(str(raw))                              # no dates in the mdocs: the oldest
+    assert g == str(old) and 'oldest of 2' in note and 'OLDEST' in warns[0]
+    inside = raw / 'CountRef_here.dm4'
+    inside.write_text('x')
+    assert find_gain(str(raw))[0] == str(inside)                      # the raw folder itself comes first
+    work = str(tmp_path / 'work')
+    assert cli.main(['init', '--src', str(raw), '--work', work, '--gain', 'none', '--apply']) == 0
+    assert 'gain_ref: null' in open(os.path.join(work, 'easiermode.yaml')).read()

@@ -1,0 +1,499 @@
+# USER_GUIDE.md — install and run easiermode (cryo-ET: raw movies -> tomograms)
+
+**Short version: `QUICKSTART.md` (one page: install, setup, run).** Enough when your lab already installed
+easiermode with its tools, and for most runs. This guide has every detail.
+
+One guide, three ways to use it:
+
+1. **By hand.** Read it and copy the commands in order. Replace every `<...>` with your own value.
+2. **With Claude chat** (claude.ai, any device). Upload this file and say:
+   *"Read this guide. Ask me what you need, then give me the exact commands to copy, in as few blocks as possible."*
+   Claude asks you questions, writes the commands with your values filled in, and checks the output you paste
+   back. You run everything yourself.
+3. **With Claude Code on your workstation.** Open Claude Code in the easiermode folder and say:
+   *"Read USER_GUIDE.md, set up easiermode and run my first dataset."* Claude runs the commands itself and asks you
+   only what it needs. (If your HPC does not allow AI agents, use 1 or 2 there.)
+
+Words: **terminal** = the window where you type commands; **conda env** = a separate install space for one
+program; **dry-run** = show what would happen, change nothing; **Slurm job** = a computation handed to the HPC.
+
+---
+
+## 0. Rules (everyone, every mode)
+
+- Data must NOT be CUI or export-controlled. Confirm this for each dataset before anything touches it.
+- Never write into the raw data folder, into another person's folders, or into a shared install.
+- Every easiermode command that changes files only shows its plan first; it acts only with `--apply`. With
+  `--apply` it still checks everything first and refuses (exit code not 0, nothing changed) when something is wrong,
+  so commands can be chained with `&&`: the chain stops at the first problem.
+- HPC: the submit node (where you log in) is for light work only (setup, init, link, gain, status, dry-runs).
+  The tool install and heavy work (reconstruction, denoise, segment) run on a GPU node: either as a batch job
+  (`sbatch`) or inside an interactive GPU session you already have (`salloc` / `srun --pty`, or a desktop session
+  on a GPU node that your HPC itself provides, e.g. Open OnDemand; never set up remote access of your own). The
+  user chooses which (section 2). Check jobs at most once a minute.
+- Never type passwords or tokens into a chat or give them to an assistant.
+
+---
+
+## 1. For an AI assistant reading this file
+
+You help a cryo-ET scientist who may be new to the terminal. Talk in their language, short and plain; explain a
+technical word in one line the first time. Everything in sections 2-6 is the source of truth: use only the
+commands and options written there, never invent options.
+`~/easiermode` in the commands means the easiermode folder. If the user already has that folder (cloned, downloaded
+or copied anywhere), use it where it is: never copy or move it, and write its absolute path wherever
+`~/easiermode` appears. Its `tools/` subfolder is where the tools go by default.
+If the user's lab already installed easiermode with its tools, follow `QUICKSTART.md` (it is enough for that case).
+Do not make the user look up paths: `easiermode --version` prints the easiermode folder (and, after setup, the
+tools folder). Never use paths from other users or examples as the user's own.
+
+**Chat mode (you cannot run anything):**
+- Ask the questions of section 2 first (all in ONE message; the user may answer in their own words, in any order).
+  Ask again only about a missing or implausible answer.
+- Then give as FEW blocks as possible: everything up to the next real stop in ONE code block, the commands
+  joined with `&&` (so the block stops at the first failing command), every `<...>` replaced by the user's real
+  values (absolute paths, no placeholders, no shell variables). Usually that is 3 blocks for the install (3b; 3c;
+  3d+3e) and ONE command for a dataset (`easiermode run`, 4b-4g). A separate dry-run is not needed before `--apply`: `--apply` checks
+  first and refuses on problems. Ask the user to paste the last 30 lines of the output and check them against
+  the "expect" lines of every step in the block.
+- Stop only for the reasons in the "Stop and ask" list below. Everything else (a `WARNING`, a `note`, a value
+  that looks unusual) you mention in one line and go on.
+- The user runs everything; you never get access to their machines.
+- After `easiermode link` prints the number of tilt series, tell the user the cost (section 4) before the run step.
+- Right before the run step, tell the user: "If the run stops before the end (time limit, node failure, error,
+  closed terminal), paste the output of `easiermode status --config <work>/easiermode.yaml` and the last 30 lines
+  of the newest `.out` / `.log` file here." With that, follow 4i: decide whether it was interrupted (continue
+  with `easiermode resume`) or failed (find the cause first, section 6).
+- If the user opens a new terminal or logs in again, give the "new terminal" lines of section 5 again.
+
+**Agent mode (Claude Code on the user's workstation; not on an HPC that forbids AI agents):**
+- Same order and checks, but you run the commands. Before installing or downloading, say what and how big and
+  wait for an OK. Before GPU work, state the cost (section 4) and wait for an OK (the form's GPU line counts).
+- Your shell does not read `~/.bashrc`: start every command that needs conda with
+  `source <conda>/etc/profile.d/conda.sh`, or use full paths (`<conda>/envs/easiermode/bin/easiermode`).
+- Look at data only after the user's "not CUI" for that dataset. Run long commands in the background, do not
+  poll; read the log when they finish.
+- Follow `CLAUDE.md` in the repo and your institution's rules for AI agents; they override this file.
+
+**Stop and ask the user only when:** a command ends with an exit code other than 0, `ERROR`, `FAIL`,
+`problems found` or a stack trace (explain it in plain words, use section 6, give the fix); `easiermode link`
+reports missing or ambiguous frames; `easiermode wrapper` warns that the
+env is SHARED (a file other people use). Just mention, do not stop: the user's dose is higher than the estimate
+`easiermode link` prints (normal: that estimate is the dose at the camera; real doses on lamellae are several
+times higher; only a LOWER user value is suspicious), the mdoc pixel size differs from the user's (the mdoc value
+is often uncalibrated).
+
+---
+
+## 2. The questions (ask all at once)
+
+Installation (once per person). Ask these FIRST, before anything else:
+- Is easiermode already installed (by you earlier, or by someone in your lab)? If yes: use THAT easiermode
+  folder (the tools are in its `tools/`; do not copy it). `conda activate easiermode && easiermode --version`
+  shows the folder if you already have the env. Then do 3-0 instead of a new install, and ask only the first
+  question below (workstation or HPC). Do not ask for the tools folder: setup takes `<easiermode>/tools` by
+  default; only if the user says the tools are elsewhere, use `--tools-root <folder>`.
+- Where will you run it: your **workstation** or the **HPC**? HPC: ask which of the two the user wants (neither
+  is the default; easiermode itself sees where it runs and acts accordingly):
+  - **interactive GPU session** you open yourself (salloc / srun --pty, or an HPC-provided desktop session on a
+    GPU node, e.g. Open OnDemand): you see the progress directly and one command does everything. It stops when the session ends: its
+    time limit (at most 24 h); with salloc / srun also when the terminal or connection closes (a desktop
+    session keeps running when you close the browser). Then `easiermode resume` continues in a new session.
+  - **batch jobs** (sbatch): you may log out; a chain of jobs continues past the 24 h limit by itself. Best for
+    long runs (many tilt series, MissAlignment `train`). Progress: the job's `.out` file and `easiermode status`.
+  Then, by the answer: interactive: nothing more; the user runs `easiermode run` in that session (4).
+  Batch: which Slurm partition holds the user's GPU nodes (`easiermode setup --partition <name> --apply`, 3f),
+  and a particular node? Each batch job takes a whole node (`--exclusive`) and all its GPUs.
+- Does `conda --version` print a version in a new terminal (conda installed AND loaded by your `~/.bashrc`)?
+  If not: is conda installed somewhere (`ls -d ~/miniforge3 ~/miniconda3 ~/anaconda3`)? Then 3a.
+- On the machine that will do the GPU work, does `nvidia-smi` show a GPU, and which driver version? (needs NVIDIA
+  driver 570 or newer). Workstation: run it there. HPC interactive GPU session: run it inside that session, on the
+  GPU node (not on the login node, which has no GPU). HPC batch jobs: not asked now; the probe job in 3f answers it.
+- The tools (WarpTools, easymode, AreTomo3, MissAlignment) are always installed fresh, about 35 GB, by default
+  into `tools/` inside the easiermode folder. Only ask whether the user wants another place (it must have
+  about 35 GB free; on the HPC, storage the compute nodes see). Do not offer existing tool envs.
+
+Each dataset (project):
+
+| field | example | note |
+|---|---|---|
+| not CUI / not export-controlled | yes | required |
+| raw data folder of THIS dataset | `/data/raw/20261116_x` | the folder with the .mdoc and movie files; differs per project |
+| working folder (new) | `/scratch/<you>/proj1` | your own space, outside the raw data; created by `init`; about 11 GB per tilt series; on the HPC it must be on storage the compute nodes see |
+| pixel size of the frames (A/px) | 0.925 | example: Krios + K3 super-resolution |
+| exposure per TILT (e/A^2) | 3.7 | dose of ONE tilt image, not per frame, not total |
+| tomogram thickness (A) | 3000 (default) | ask: the default is 3000 A = 300 nm; what should it be? See the choices below |
+| gain reference | found automatically, or none | a Gatan `*Ref*.dm4` in the raw folder or its parent; if there are several (e.g. the next user saved one into the same folder), the one in use when the data was collected, by date, with a `WARN: gain:` line; ask only if the user wants another file or none |
+| scope | test / all / test then all | see the choices below |
+| MissAlignment | off / pretrained / train | see the choices below |
+| denoise | off / iso / ddw / n2n | see the choices below |
+| segment | off / membrane, ribosome, ... | see the choices below |
+| output folders | default | only if wanted: other folders for denoised / segmented |
+| run on the GPU | yes | cost in section 4 |
+
+Not asked: the tilt axis (default -84.2, tested on a Krios + K3; check it for your microscope and add `--tilt-axis <deg>` if it differs) and the frames per tilt
+(read from the mdocs).
+
+**When asking, show the choices below with one line each on what they do and their pros and cons** (in the
+user's language), so the user can choose without knowing the tools. Then recommend, and let the user decide.
+
+Scope:
+- `test`: 2 tilt series only. Fast (about 10-25 min), shows whether settings, gain and alignment are right. Not the
+  final data.
+- `all`: the whole dataset in one run. Use when the settings are already known to work for this kind of data.
+- `test then all` (recommended for new data): the test first; if it ends without errors, the whole dataset.
+
+MissAlignment (refines the tilt-series alignment after AreTomo3):
+- `off` (default): AreTomo3 alignment only. Fastest, simplest; fine for most first looks.
+- `pretrained`: uses the ready-made easymode models, no training. About +3 min per tilt series. Can help when
+  AreTomo3 alignment is imperfect; the gain depends on the data, so compare a few tomograms with `off` before
+  relying on it.
+- `train`: trains new models on this dataset first. Best fit to the data in principle, but about 46 h of GPU (8
+  iterations), needs several HPC jobs. Not for a first run.
+
+Denoise (on the finished tomograms; about 3 min per tomogram with tta 4; easymode, pretrained, no training):
+- `off` (default): raw tomograms only.
+- `iso` (recommended): distilled IsoNet2 model; removes noise AND partly fills the missing wedge (less elongation
+  along z). Good for viewing and for segmentation.
+- `ddw`: distilled DeepDeWedge model; also fills the missing wedge. An alternative to `iso`; compare if unsure.
+- `n2n`: noise2noise from the odd/even half maps; removes noise only (no wedge filling), stays closest to the data.
+Denoised maps are for viewing, picking and segmentation; do subtomogram averaging on the raw tomograms.
+
+Segment (on the tomograms; about 1-3 min per tomogram per feature; pretrained easymode networks; writes one 3D
+mask per feature and tomogram). Any of: `membrane`, `ribosome`, `microtubule`, `actin`, `intermediate_filament`,
+`mitochondrion`, `mitochondrial_granule`, `nucleus`, `nuclear_envelope`, `npc` (nuclear pore), `chromatin`,
+`cytoplasm`, `cytoplasmic_granule`, `lipid_droplet`, `atp_synthase`, `proteasome`, `tric`, `prohibitin`, `vault`,
+`ferritin`, `mip` (microtubule inner protein), `hfimpdh`, `ice_particle`, `void` (list from easymode 1.2.7;
+`easymode list` shows the current one).
+- Pros: quick overview of where things are, no training, a starting point for picking.
+- Cons: each feature adds time; masks for features that are rare or unlike the training data (e.g. ribosomes in
+  dense tissue) can be weak or empty: always look at them. More features = longer run.
+- `off` (default) if not needed now; it can be run later on the same tomograms (`easiermode post`).
+
+Tomogram thickness (`--thickness`, in A; 10 A = 1 nm): the height (z) of the reconstructed volume. Ask: "The
+default is 3000 A (300 nm). What thickness do you want?"
+- `3000` (default): fits many FIB lamellae (often about 150-250 nm thick).
+- Larger (e.g. `4000`-`6000`): thicker samples, or to be sure both lamella surfaces are inside the volume
+  (a tilted or uneven lamella needs more room than its thickness). Cons: bigger files and a slower
+  reconstruction, about in proportion.
+- Smaller (e.g. `2000`): thin samples; smaller and faster, but anything above or below is cut off.
+Not sure: keep `3000`; after the test, look at a side (XZ) view of a tomogram. If the sample touches the top or
+bottom, run the test again with a larger value in a NEW working folder (finished tomograms are not redone in
+the old one). The validation report also lists the thickness AreTomo3 measured (`AreTomo thickness (A)`).
+
+Output folders: by default everything goes into the working folder; other folders only if the user wants them.
+
+---
+
+## 3. Install (once per person)
+
+On the HPC first log in: `ssh <user name>@<cluster login host>`.
+
+**3-0. Already installed (yours or your lab's)?** Do not install again. With `<folder>` = that easiermode
+folder (the one with `tools/` inside):
+```bash
+conda env create -f <folder>/environment.yml -y       # only if you have no easiermode env yet
+conda activate easiermode && pip install -e <folder>   # only together with the line above
+easiermode --version
+easiermode setup --apply
+```
+Expect: `easiermode folder : <folder>`, every tool line `OK`, `tools: 0 FAIL`, `RESULT: wrote` (or `already
+identical`). setup takes `<folder>/tools`, makes your own `~/easymode/settings.txt` use that AreTomo3 and finds
+the MissAlignment models. Tools somewhere else: `easiermode setup --tools-root <tools folder> --apply`. Then go
+to section 4; write `<folder>` instead of `~/easiermode` everywhere. (`easiermode run` without any setup does
+this setup by itself.)
+- No `VERSIONS.txt` in the tools folder, or a tool line `FAIL` for an env or AreTomo3: the tools are
+  incomplete; do 3c.
+
+**3a. conda** (only if `conda --version` does not work):
+- conda is installed but not loaded: load it now and in every new terminal (or add this line to `~/.bashrc`):
+  ```bash
+  source <conda folder>/etc/profile.d/conda.sh
+  ```
+- no conda at all (HPC: first check `module avail 2>&1 | grep -i -E "conda|miniforge"` and ask the HPC team):
+  ```bash
+  cd ~ && curl -L -O https://github.com/conda-forge/miniforge/releases/latest/download/Miniforge3-Linux-x86_64.sh
+  bash ~/Miniforge3-Linux-x86_64.sh -b -p ~/miniforge3
+  source ~/miniforge3/etc/profile.d/conda.sh
+  ```
+Expect: `conda --version` prints a version.
+
+**3b. easiermode and its env** (about 1 GB, 3 min). Already have the easiermode folder somewhere? Use it where it
+is (do not copy it) and write its path instead of `~/easiermode` everywhere below. Otherwise get it with `git clone`.
+On the HPC put it on storage with about 40 GB free (the tools go inside it, 3c), not in a small home folder.
+```bash
+git clone <easiermode repository URL> ~/easiermode
+conda env create -f ~/easiermode/environment.yml -y
+conda activate easiermode
+pip install -e ~/easiermode
+easiermode --version
+```
+Expect: `easiermode 0.1.0` (or newer) and the line `easiermode folder : <its path>`. In every new terminal:
+`conda activate easiermode`.
+(Packages you once installed with `pip install --user` live in `~/.local` and are ignored by easiermode and its
+tools on purpose: the env sets `PYTHONNOUSERSITE=1`. A pip line `Requirement already satisfied ... ~/.local` is
+harmless for easiermode itself.)
+
+**3c. The tools** (WarpTools, easymode, AreTomo3, MissAlignment; about 35 GB, 30-60 min, needs internet).
+easiermode always uses its own fresh install with tested versions; existing warp / easymode / AreTomo3 /
+miss-alignment envs are not used and not changed. Default place: `tools/` inside the easiermode folder
+(the dry-run shows the free disk there). Run it on a machine with a GPU: a workstation, or on the HPC an
+interactive GPU session (`nvidia-smi -L` lists a GPU). Without a GPU it stops at once and says why (conda checks
+for a CUDA driver before it installs warp's PyTorch).
+```bash
+bash ~/easiermode/scripts/install_tools.sh            # dry-run: shows the plan and checks disk, conda, internet
+bash ~/easiermode/scripts/install_tools.sh --apply    # installs (keep the terminal open)
+```
+HPC users who chose batch jobs can install as a job instead (on the submit node; only if the compute nodes have
+internet, which the script checks first; output in `easiermode_install_<jobid>.out` in the folder you submit from):
+`sbatch --gres=gpu:1 ~/easiermode/scripts/install_tools.sh --apply`. If Slurm refuses the GPU request, use an
+interactive GPU session for the install (docs/TROUBLESHOOTING.md).
+Another place: add `--root <new folder>` to both lines (and `--tools-root <same folder>` in 3d).
+After `== 1/5 warp` the screen stays quiet for 10-20 min (the output goes to `tools/logs/`); that is normal.
+If a step fails, it stops with `ERROR: the install stopped because of an error in step ...` and the last 40
+lines of that step's log. Fix the cause and run the same `--apply` line again: it asks whether to delete the
+unfinished `tools/` folder and start over (`y`).
+Expect: `Installation complete` and the versions warp 2.0.0dev41, easymode 1.2.7, AreTomo3 2.2.2,
+miss-alignment 0.3.0.
+(A lab can also share one install, made once by one person: section 7. Then skip 3c and give its folder in 3d.)
+
+**3d + 3e. Setup: write your settings** (finds `~/easiermode/tools` by itself and also points your own
+`~/easymode/settings.txt` at its AreTomo3; `easiermode run` does this by itself if you skip it):
+```bash
+easiermode setup --apply
+```
+Expect: every tool line `OK`, `tools: 0 FAIL`, and `~/.easiermode/settings.yaml` written (`already
+identical` when nothing changed; changed settings are written and the old file is kept as `.bak`).
+
+**3f. HPC batch jobs only, first time: which GPUs does a job get?** (two tiny jobs, about 1 min each; in an
+interactive GPU session `nvidia-smi -L` there already answered this)
+Ask the user which **partition** their GPU jobs use (their lab's GPU nodes; inside a running GPU session
+`scontrol show job $SLURM_JOB_ID | grep Partition` shows it; else ask the HPC team).
+```bash
+cd ~ && sbatch --partition=<GPU partition> ~/easiermode/scripts/hpc_gpu_probe.sbatch
+sbatch --partition=<GPU partition> --gres=gpu:1 ~/easiermode/scripts/hpc_gpu_probe.sbatch
+cat ~/easiermode_gpu_probe_*.out          # after a minute
+```
+Expect: `nvidia-smi -L` lists GPUs and the driver is 570 or newer. easiermode remembers the partition when
+`easiermode setup --apply` (or the first `easiermode run`) runs inside a GPU session; else
+`easiermode setup --partition <GPU partition> --apply`. A project's `slurm.partition` overrides it.
+Jobs written by `easiermode sbatch` ask for a whole node (`--exclusive`, `slurm.exclusive: true`): this Slurm
+does not count GPUs, so on a shared node two jobs could use the same GPU. The job waits until a node is free,
+then uses all its GPUs. Set `slurm.exclusive: false` only if your nodes must be shared. If the `--gres` job worked, you may also ask for N GPUs
+with `slurm.gres: "gpu:<N>"`. If it was refused (the cluster has no GPU GRES), leave `gres: null`: the job then
+sees every GPU of its node, which is fine on your own lab's node; on a node shared with other people, ask your
+HPC team. (easiermode adds no `--constraint` by default: many clusters define no GPU feature and refuse it.)
+
+**A specific node** (for example the one with 4 GPUs, or not the one your other run uses). Options given on the
+command line win over the lines in the script:
+```bash
+sbatch --nodelist=<node> <working folder>/slurm/easiermode_recon_<time>.sbatch    # only this node
+sbatch --exclude=<node> <working folder>/slurm/easiermode_recon_<time>.sbatch     # any node but this one
+sbatch --partition=<other partition> <working folder>/slurm/easiermode_recon_<time>.sbatch
+```
+An interactive GPU session on a chosen node: `salloc --partition=<GPU partition> --nodelist=<node> --exclusive
+--time=24:00:00` (or pick the node in your HPC's desktop-session form). Node names: `sinfo -p <GPU partition> -N`.
+
+Installation is complete when 3b, 3c, 3d (0 FAIL) and 3e are done (or 3-0 ended with 0 FAIL and the setup `--apply`).
+
+---
+
+## 4. Run a dataset
+
+**Cost** (measured on one RTX 6000 Ada): reconstruction about 4 min per tilt series (37 tilt series: 2.5 h);
+MissAlignment pretrained +3 min per tilt series; denoise about 3 min per tomogram (tta 4, measured on an L40S); segment 1-3 min per
+tomogram per feature. Disk about 11 GB per tilt series. HPC jobs may run at most 24 h.
+
+**4a. Test scope only: pick 2 tilt series.** List the tilt-series names and put two of them in a text file
+(if the data mixes TS numbers with 1 and 2 digits, pick one of each, e.g. TS_1_ts_001 and
+TS_10_ts_001, so the test covers it):
+```bash
+ls <raw> | grep -E '_ts_[0-9]+\.mrc\.mdoc$' | sed 's/\.mrc\.mdoc$//' | head -40
+printf '<name1>\n<name2>\n' > <work>.keep_2ts.txt      # e.g. TS_1_ts_001
+```
+
+**4b-4g in ONE command: `easiermode run`.** It does init, link, link check, gain, wrapper and the
+reconstruction in order. Each step checks first; `run` stops at the first real problem and says at which step.
+Steps already done (same project file, links there, gain written, easymode patched) are fine, so after a fix the
+same command can simply be run again. For a test add `--keep <work>.keep_2ts.txt`. The gain reference is found
+automatically (`--gain <file>` for another one, `--gain none` if the movies need none). Several gain files: it
+takes the one in use when the tilt series were collected (SerialEM puts the time it was first used in the name,
+e.g. `..._Oct16_11.04.53.dm4`; compared with `DateTime` in the mdocs) and prints `WARN: gain:` with its choice;
+check it. If the gain changed DURING the dataset, the warning says so: split it into two projects (new working
+folders) with `--keep` and `--gain`.
+```bash
+easiermode run --src <raw> --work <work> --apix <apix> --dose <dose> --thickness <A, default 3000> \
+     --missalignment <off|pretrained|train> --denoise <off|iso|ddw|n2n> --segment <membrane,ribosome> --apply
+```
+Where it runs:
+- **Workstation, or an HPC interactive GPU session** (`salloc` / `srun --pty` or an HPC-provided desktop session on a GPU
+  node; `echo $SLURM_JOB_ID` prints a number and `nvidia-smi -L` lists a GPU): all steps, the reconstruction
+  included (keep the session running; about the time in "Cost" above).
+- **HPC submit node** (site hpc, not inside a Slurm job): the light steps, then it writes a chain of batch jobs
+  for the reconstruction (`--chain 3` by default, see 4g) and prints on its last lines
+  `submit (on the HPC submit node):  bash <file>`: run that line. easiermode never submits jobs itself.
+  If you chose an interactive session instead: do not submit; open the GPU session and run the same command there
+  (finished steps are skipped).
+Without `--apply` it only shows the project file it would write.
+GPUs: automatic. With `compute.gpus: null` (the default in `easiermode.yaml`) every run, and every
+`easiermode resume`, counts the GPUs it sees (`nvidia-smi -L`; inside a Slurm job only the GPUs Slurm gave the
+job) and uses all of them: AreTomo3 aligns one tilt series per GPU at the same time, and MissAlignment gets all
+of them. So an interactive session with 2 GPUs uses both, and a later session with 1 GPU simply continues with
+one. The `GPUs :` line of the recon output shows which are used (e.g. `[0, 1]`). Only a fixed list such as
+`gpus: [0, 1]` in the project file overrides this (then those GPUs must exist in every session). Batch jobs:
+each job takes a whole node (`--exclusive`, see 3f) and so all its GPUs.
+
+What each step does and what to expect:
+- **4b. init** writes the project file `<work>/easiermode.yaml`. Leave out `--denoise` / `--segment` if not
+  wanted. The `gain reference` line says which file it found. Optional: `--denoise-out <folder>`, `--segment-out <folder>`, `--tilt-axis <deg>`.
+  Expect: `tools: 0 FAIL`, your values under `[3]`, `RESULT: wrote`. Run again with other values, it rewrites
+  the file (the old one is kept as `easiermode.yaml.bak_<time>`); with the same values it says `already identical`.
+- **4c. link** links the raw movies and cleans the mdocs (the raw data is never changed). Expect: the number of
+  tilt series, `frames per tilt` (information only: motion correction always uses 20 time points, also for
+  datasets that mix 20 and 51 frames), a dose estimate (see the stop rule in
+  section 1), `RESULT: done`, then `link folder is valid`.
+  If the TS numbers have different digit counts (TS_1 ... TS_22), the working folder uses padded names
+  (`TS_01_ts_001`) so that TS_1 and TS_10 can never be confused; the raw files keep their names. The `names:`
+  line says so, and `easiermode_link_report.csv` lists both names (`ts`, `raw_name`).
+  A working folder that has clean mdocs from an earlier link with other names or another keep list is refused:
+  use a new working folder.
+- **4d. gain** (only with a gain reference) converts the .dm4 to `gain/gain.mrc` as stored (orientation
+  `none`, right for the Krios K3 data so far). Expect: `wrote .../gain.mrc`, `RESULT: done` (a gain that is
+  already there is kept: `already exists: kept`).
+  (`--orientation test` sums some movies and picks the orientation that fits them.)
+- **4e. wrapper** patches easymode once per tool install (skip with a shared install, patched already). Expect:
+  a backup path and `RESULT: done`, or `already patched`. Undo: `easiermode wrapper --config
+  <work>/easiermode.yaml --restore --apply`.
+- **4f. recon** without `--apply` checks the whole run without running it. Expect: a `Settings` block with your
+  values and `RESULT: dry-run`. `warp_wrapper.py is not patched` -> 4e.
+
+Wrong value in the project (e.g. the dose)? Run the init line again with the right value (it rewrites the
+project file), or edit that line in `<work>/easiermode.yaml` with a text editor.
+From here on the commands below use `$P` for `<work>/easiermode.yaml` (by hand: `P=<work>/easiermode.yaml`;
+in chat mode write the full path instead).
+
+**4g. Run it** (only needed by hand when you did not use `easiermode run`, or to run the reconstruction again).
+Workstation (keep the terminal open; also logged to `<work>/easiermode_recon_<time>.log`):
+```bash
+easiermode recon --config $P --apply
+```
+HPC, interactive GPU session (`salloc` / `srun --pty`, or an HPC-provided desktop session on a GPU node): check that you
+are inside the GPU job (`echo $SLURM_JOB_ID` prints a number, `nvidia-smi -L` lists a GPU), then run it as on a workstation: `easiermode recon --config $P --apply`. Keep the session open; when the
+session's time is over the run stops and `easiermode resume` (4i) continues it in a new session.
+
+HPC, batch jobs (you may log out). Each job asks for 16 CPUs, 128 GB memory, 12 h and a GPU node; change these in the `slurm:`
+section of `<work>/easiermode.yaml` if needed (`time_recon`, at most 24 h). Jobs can be stopped by the time limit
+or a node failure, so submit a **chain**: job 1 runs the reconstruction; jobs 2..N wait and start only if the job
+before did not finish, and continue exactly where it stopped (`easiermode resume`). Waiting jobs that are not
+needed are removed by Slurm. `--chain 2` is enough for most runs; MissAlignment `train` (about 46 h): set
+`time_recon: "23:00:00"` and use `--chain 4`.
+```bash
+easiermode sbatch recon --config $P --chain 2 --apply
+```
+It prints on its last line `submit (on the HPC submit node):  bash <file>`: run that line. Then:
+```bash
+squeue -u $USER                                # at most once a minute
+easiermode status --config $P
+```
+The run does everything in order: motion/CTF, AreTomo3 alignment, tilt-axis check, MissAlignment (if on),
+tomograms, validation, denoise and segment (if on). Expect at the end: exit code 0.
+
+**4h. Progress and results:**
+```bash
+easiermode status --config $P
+```
+- tomograms: `<work>/warp_tiltseries/reconstruction/*_10.00Apx.mrc`
+- validation report: `<work>/validation/report.html`; good tilt series: `<work>/validation/pass_list.txt`
+- denoised: `<work>/denoised_<method>/`; segmentations: `<work>/segmented/` (or your output folders)
+
+Look at one tomogram (IMOD `3dmod`, napari) before using the rest.
+
+**4i. If a run stopped before the end** (time limit, node failure, Ctrl+C, closed terminal, an error).
+Every run writes one line per stage to `<work>/easiermode_progress.log` (START / DONE / STOP / FAIL), so where it
+stopped is known. Look first:
+```bash
+easiermode status --config $P          # stages, the last journal lines, and what to do next
+easiermode resume --config $P          # dry-run: says where it stopped and what it will run
+tail -n 30 $(ls -t <work>/easiermode_recon_*.log | head -1)   # what the newest run did last
+```
+These only read; they are fine on a submit node. Read the answer like this:
+- every stage `done`, the journal ends with `DONE recon code=0` and resume says `nothing to do`: the run finished
+  (also when the session ran out later, at the prompt). `Failed to process 2` in the status is a few bad movies,
+  left out on purpose (see below), not a failure.
+- STOP, or a START without an end (time limit, node failure, scancel, Ctrl+C): continue. Workstation or
+  interactive GPU session: `easiermode resume --config $P --apply`. HPC: `easiermode sbatch resume --config $P --apply` and submit the
+  file it prints (or `--chain 2` and run the printed `bash` line).
+- FAIL: an error, not a time limit. `resume` refuses on purpose: read the log around the error (section 6), fix
+  it, then `easiermode resume --config $P --force --apply`. `--force` repeats the whole failed stage (for a
+  failure in motion + CTF: hours). If `status` shows that stage `done` anyway (all its files are there), start
+  at the next step instead, e.g. `easiermode recon --config $P --steps 01111111 --apply` (from step 2).
+- A few bad movies or tilts: WarpTools marks them unselected and exits with 1 even for 2 of 4000. easiermode
+  then writes `WARNING: step N ...: X of Y items failed and were marked as unselected` and goes on; it stops
+  only when more than 10% failed.
+Finished work is kept: motion-corrected movies, aligned tilt series and finished MissAlignment iterations are
+reused, and MissAlignment continues after its last finished iteration.
+
+**Scope "test then all":** when the test ends with exit code 0, run `easiermode run` again with a new working folder
+(e.g. `<work>_all`) and without `--keep`.
+
+**Later:** denoise or segment again on existing tomograms: `easiermode post --config $P --apply` (workstation) or
+`easiermode sbatch post --config $P --apply` and `sbatch` the file (HPC). One tilt series or another
+denoise method: `easiermode post --config $P --denoise --method n2n --ts TS_14_ts_001 --apply` (output in
+`<work>/denoised_n2n/`); several: `--ts TS_14_ts_001 TS_11_ts_001`; the N best of the validation report (the list
+`easiermode status` shows): `--best 5`. Restart from a step by hand:
+`--steps 00011111` (from AreTomo3), see `easiermode recon --help` (normally `easiermode resume` chooses for you).
+
+---
+
+## 5. conda in two minutes
+
+**New terminal or new login** (HPC: `ssh` first) - run these again before continuing:
+```bash
+conda activate easiermode
+P=<work>/easiermode.yaml
+```
+
+- `conda activate easiermode` = use the easiermode env in this terminal; the prompt starts with `(easiermode)`.
+  `conda: command not found` = conda is not loaded: `source <conda folder>/etc/profile.d/conda.sh` (3a).
+- easiermode calls the tool envs itself; you never activate them.
+- Never `conda install` into an env you did not make, and never into a shared install.
+
+---
+
+## 6. When something goes wrong
+
+| message | what to do |
+|---|---|
+| `conda: command not found` | `source <conda folder>/etc/profile.d/conda.sh` (3a) |
+| `easiermode: command not found` | `conda activate easiermode` (new terminal) |
+| `no user settings file` / `no tools in` | 3c, then 3d |
+| `WARN easymode settings` / `ARETOMO3_PATH` | 3d + 3e |
+| `src is not a folder` / `Permission denied` | wrong path or no access to that data; ask the data owner |
+| `work is inside the raw-data root` | choose a working folder outside the raw data |
+| `... is in mdoc_clean but not in this plan` | the working folder has an earlier link: use a new working folder |
+| `warp_wrapper.py is not patched` | 4e |
+| `... do not run it on a submit node` | correct on the HPC: use `easiermode sbatch recon` (4g) |
+| `nvidia-smi` fails / no GPU | workstation: driver problem, ask IT (no sudo); HPC: the job did not get a GPU (3f) |
+| job stopped (time limit, node failure) | 4i: `easiermode resume` continues where it stopped |
+| `X of Y items failed and were marked as unselected` | a few bad movies/tilts, left out; nothing to do (4i) |
+| don't know where a run stopped | 4i: `easiermode status` + `easiermode resume` (dry-run) + the last log lines |
+| `the last run FAILED` (from resume) | an error, not a time limit: fix the cause, then `easiermode resume --force --apply` (4i) |
+| anything else | send the last 30 lines of the log or `.out` file and `easiermode status --config $P` to your HPC team or lab |
+
+Common failure modes and their fixes: `docs/TROUBLESHOOTING.md`.
+
+---
+
+## 7. Optional: one shared tool install for a whole lab
+
+One person installs the tools once in a folder everybody can read, patches easymode once, then makes it
+read-only. Everybody else skips 3c and 4e and gives that folder in 3d.
+```bash
+bash ~/easiermode/scripts/install_tools.sh --root <shared folder> --apply
+easiermode setup --site hpc --tools-root <shared folder> --apply
+```
+Then 3e with `<shared folder>` instead of `~/easiermode/tools`, one project (4b) and 4e, then
+`chmod -R a-w,a+rX <shared folder>`. Simplest for users: install the tools inside a shared easiermode folder
+(`install_tools.sh` without `--root`); users then follow `QUICKSTART.md` with that folder and need no paths.
+Tools elsewhere: users add `--tools-root <shared folder>` to setup (it finds the MissAlignment models next to it;
+elsewhere: `--models <folder>`).

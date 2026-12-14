@@ -1,0 +1,21 @@
+# easiermode's own conda env. External tools (easymode, WarpTools, AreTomo3, MissAlignment) live in
+# their own envs and are NOT installed here.
+#   conda env create -f environment.yml
+#   conda activate easiermode
+#   pip install -e .
+name: easiermode
+channels:
+  - conda-forge
+dependencies:
+  - python=3.11
+  - pyyaml>=6
+  - numpy
+  - scipy
+  - mrcfile
+  - tifffile
+  - imagecodecs
+  - ncempy
+  - pytest>=7
+  - pip
+variables:
+  PYTHONNOUSERSITE: "1"    # never use packages from ~/.local (pip install --user) in this env
