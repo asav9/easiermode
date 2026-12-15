@@ -19,6 +19,9 @@ about them. Most are checked automatically; this list explains the messages.
 - Symlinks point directly at the raw files, never through another work folder (deleting that folder would
   break the links).
 - Every frame an mdoc names must exist; `easiermode link --check` reports missing frames (must be 0).
+- Tilt series with fewer than `link.min_tilts` tilts (default 10) are left out with a WARNING: these are
+  aborted acquisitions (seen: 1 tilt each). AreTomo3 skips them (`Too few tilt images, skip`), and recon would stop
+  at step 4. Set `link.min_tilts: 0` in easiermode.yaml to keep every tilt series.
 - `.tif resolves outside raw-root`: the `--src` folder (or the movies in it) is made of symlinks, and the real
   files live elsewhere, so `link` refuses them. Seen when `--src` itself was a symlink to a temp folder whose
   movies and mdocs were again links to the instrument's real folder. Find where they really are, for one movie
@@ -51,6 +54,9 @@ about them. Most are checked automatically; this list explains the messages.
 - Dark tilts are kept (`-DarkTol 0.01`), else the tilt count no longer matches on import.
 - `AreTomo failed` in the log must be 0: a failed tilt series could otherwise import an OLD alignment.
   easiermode stops before import when it sees failures.
+  If the AreTomo3 output of a failed tilt series says `Too few tilt images, skip`, it has only a few tilts (linked
+  before `link.min_tilts` existed, 2026-12-15). Continue without it: `easiermode recon --config <work>/easiermode.yaml
+  --engine easiermode --steps 00011111 --allow-failed --apply` (finished alignments are not repeated).
 - Re-aligning: AreTomo skips tilt series that already have a volume or a stale `.lock` file.
 
 ## easymode and warp_wrapper.py

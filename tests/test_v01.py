@@ -25,7 +25,7 @@ SECTION = (
 )
 
 
-def make_raw(root, n_ts=2, n_tilts=3, drop_movie=False, numbers=None):
+def make_raw(root, n_ts=2, n_tilts=12, drop_movie=False, numbers=None):
     """Flat raw folder like the Krios one: ts mdocs, junk mdocs, tilt movies, tgt files."""
     os.makedirs(root)
     for t in numbers or range(1, n_ts + 1):
@@ -99,7 +99,7 @@ def test_link_dry_run_then_apply_then_check(project):
 
     assert cli.main(['link', '--config', cfg, '--apply']) == 0
     frames = sorted(os.listdir(os.path.join(work, 'raw_frames')))
-    assert len(frames) == 6
+    assert len(frames) == 24
     for f in frames:
         p = os.path.join(work, 'raw_frames', f)
         assert os.path.islink(p) and os.readlink(p) == os.path.join(raw, f)
@@ -237,3 +237,32 @@ def test_init_again_keeps_what_was_set_before(tmp_path, capsys):
     c = yaml.safe_load(open(cfg))
     assert c['segment']['enabled'] is False and c['acquisition']['thickness'] == 3000
     assert c['missalignment']['mode'] == 'pretrained' and c['link']['keep_list'] == keep
+
+
+def test_link_leaves_out_tilt_series_with_too_few_tilts(tmp_path, capsys):
+    """Seen on lab data: aborted acquisitions with one tilt each stopped recon at step 4 (AreTomo3 skips them)."""
+    raw = str(tmp_path / 'raw')
+    make_raw(raw, numbers=(1, 2))
+    short = str(tmp_path / 'short')
+    make_raw(short, numbers=(3,), n_tilts=1)
+    for f in os.listdir(short):
+        if f.startswith('TS_3_'):
+            os.rename(os.path.join(short, f), os.path.join(raw, f))
+    work = str(tmp_path / 'work')
+    assert cli.main(['init', '--src', raw, '--work', work, '--raw-root', raw, '--site', 'workstation', '--apply']) == 0
+    cfg = os.path.join(work, 'easiermode.yaml')
+    assert 'min_tilts: 10' in open(cfg).read()
+    capsys.readouterr()
+    assert cli.main(['link', '--config', cfg, '--apply']) == 0
+    out = capsys.readouterr().out
+    assert 'WARNING: 1 tilt series left out: fewer than 10 tilts' in out and 'TS_3_ts_003 (1)' in out
+    assert sorted(os.listdir(os.path.join(work, 'mdoc_clean'))) == ['TS_1_ts_001.mrc.mdoc', 'TS_2_ts_002.mrc.mdoc']
+    assert not [f for f in os.listdir(os.path.join(work, 'raw_frames')) if f.startswith('TS_3_')]
+    assert cli.main(['link', '--config', cfg, '--check']) == 0
+    text = open(cfg).read().replace('min_tilts: 10', 'min_tilts: 0')        # 0 = keep all
+    work2 = str(tmp_path / 'work2')
+    os.makedirs(work2)
+    cfg2 = os.path.join(work2, 'easiermode.yaml')
+    open(cfg2, 'w').write(text.replace(work, work2))
+    assert cli.main(['link', '--config', cfg2, '--apply']) == 0
+    assert len(os.listdir(os.path.join(work2, 'mdoc_clean'))) == 3

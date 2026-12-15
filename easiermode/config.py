@@ -51,6 +51,7 @@ acquisition:
 link:
   keep_list: {keep}             # optional list or star file; only tilt series named in it are linked
   skip_incomplete: false      # true = leave out tilt series with missing frames instead of refusing
+  min_tilts: 10               # tilt series with fewer tilts (aborted acquisitions) are left out; 0 = keep all
 
 recon:                        # easiermode recon (WarpTools + AreTomo3)
   bin: 1                      # WarpTools --bin: processing pixel = apix x 2^bin (1: 0.925 -> 1.85 A)

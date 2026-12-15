@@ -21,6 +21,8 @@ Safety
   - Refuses a work folder inside the raw-data root, and refuses link targets outside it.
   - --apply is refused while any tilt series has missing or ambiguous frames
     (set link.skip_incomplete: true, or --skip-incomplete, to leave those tilt series out).
+  - Tilt series with fewer than link.min_tilts tilts (default 10; aborted acquisitions) are left out
+    with a WARNING: AreTomo3 cannot align them and recon would stop at step 4.
 
 `check_link()` validates an existing working folder (used by `easiermode link --check`).
 """
@@ -42,6 +44,7 @@ TILT_MOVIE_RE = re.compile(r'_tilt_.*_angle_.*\.tiff?$', re.IGNORECASE)
 JUNK_WORDS = ('view', 'unsorted', 'tgt')
 AXIS_RE = re.compile(r'Tilt\s*axis\s*angle\s*=\s*([-+]?\d*\.?\d+)', re.IGNORECASE)
 ZVALUE_RE = re.compile(r'^\s*\[\s*ZValue\s*=\s*(\d+)\s*\]')
+MIN_TILTS = 10   # fewer tilts: an aborted acquisition; AreTomo3 skips it ("Too few tilt images")
 KEYVAL_RE = re.compile(r'^\s*([A-Za-z][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$')
 
 
@@ -180,6 +183,8 @@ def run_link(cfg, apply=False, skip_incomplete=None, keep=None, show=10):
     if skip_incomplete is None:
         skip_incomplete = bool(lcfg.get('skip_incomplete', False))
     counting_apix = float(acq.get('counting_apix') or 1.85)
+    min_tilts = lcfg.get('min_tilts', MIN_TILTS)
+    min_tilts = MIN_TILTS if min_tilts is None else int(min_tilts)
 
     log = Log()
     fields = {'config': cfg.get('_path', '?'), 'src': src, 'work': work, 'raw-root': raw_root}
@@ -280,6 +285,7 @@ def run_link(cfg, apply=False, skip_incomplete=None, keep=None, show=10):
     errors = []
     referenced = set()
     skipped_ts = []
+    few_ts = []
 
     for name in names:
         path = ts[name][0]
@@ -322,7 +328,10 @@ def run_link(cfg, apply=False, skip_incomplete=None, keep=None, show=10):
         n_no_ref = len(secs) - n_refs
         incomplete = bool(missing or ambiguous or n_no_ref)
         status = 'OK'
-        if incomplete:
+        if len(secs) < min_tilts:
+            status = 'SKIPPED'
+            few_ts.append('%s (%d)' % (rename(name), len(secs)))
+        elif incomplete:
             status = 'INCOMPLETE'
             if skip_incomplete:
                 status = 'SKIPPED'
@@ -368,6 +377,11 @@ def run_link(cfg, apply=False, skip_incomplete=None, keep=None, show=10):
             'mdoc_source': path,
         })
 
+    if not mdoc_plan:
+        log('ERROR: every tilt series was left out (fewer than %d tilts, or incomplete). Nothing was written.'
+            % min_tilts)
+        return 2
+
     # ---- 4. compare plan with what already exists -------------------------------------------
     to_link, link_ok, conflicts = [], 0, []
     for lp in sorted(link_plan):
@@ -402,7 +416,7 @@ def run_link(cfg, apply=False, skip_incomplete=None, keep=None, show=10):
     # ---- 5. summary for the scientist -------------------------------------------------------
     used = [r for r in rows if r['status'] != 'SKIPPED']
     log('')
-    log('[4] Tilt-series summary (used: %d, skipped: %d)' % (len(used), len(skipped_ts)))
+    log('[4] Tilt-series summary (used: %d, skipped: %d)' % (len(used), len(skipped_ts) + len(few_ts)))
     ntilt = [r['n_tilts'] for r in used]
     if ntilt:
         counts = {}
@@ -468,6 +482,9 @@ def run_link(cfg, apply=False, skip_incomplete=None, keep=None, show=10):
     log('    conflicts with existing files        : %s (%d)' % (pass_fail(not conflicts), len(conflicts)))
     if skipped_ts:
         log('    skipped (incomplete) tilt series     : %d -> %s' % (len(skipped_ts), ', '.join(skipped_ts[:show])))
+    if few_ts:
+        warnings.insert(0, '%d tilt series left out: fewer than %d tilts (link.min_tilts; aborted acquisitions, '
+                           'AreTomo3 cannot align them): %s' % (len(few_ts), min_tilts, ', '.join(few_ts[:show])))
 
     for w in warnings[:show * 2]:
         log('    WARNING: %s' % w)

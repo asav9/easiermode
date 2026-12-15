@@ -32,11 +32,11 @@ def test_status_half_finished(tmp_path, capsys):
     assert cli.main(['init', '--src', raw, '--work', str(work), '--raw-root', raw, '--apply']) == 0
     cfg = str(work / 'easiermode.yaml')
     assert cli.main(['link', '--config', cfg, '--apply']) == 0
-    # 3 of 6 movies motion-corrected, TS_1 stacked + aligned, TS_2 stacked with a stale lock
+    # 12 of 24 movies motion-corrected, TS_1 stacked + aligned, TS_2 stacked with a stale lock
     (work / 'warp_frameseries' / 'average').mkdir(parents=True)
-    for i in range(6):
+    for i in range(24):
         (work / 'warp_frameseries' / ('m%d.xml' % i)).write_text('')   # Warp writes all XMLs up front
-    for i in range(3):
+    for i in range(12):
         (work / 'warp_frameseries' / 'average' / ('m%d.mrc' % i)).write_text('')
     for ts, aln in (('TS_1_ts_001', True), ('TS_2_ts_002', False)):
         d = work / 'warp_tiltseries' / 'tiltstack' / ts
@@ -51,7 +51,7 @@ def test_status_half_finished(tmp_path, capsys):
     capsys.readouterr()
     assert cli.main(['status', '--config', cfg]) == 0
     out = capsys.readouterr().out
-    assert 'movies 3/6 ( 50%)' in out
+    assert 'movies 12/24 ( 50%)' in out
     assert 'TS 1/2 ( 50%)' in out
     assert 'newest   : recon_align.log' in out
     assert 'last line: last step' in out
