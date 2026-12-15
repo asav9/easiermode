@@ -117,3 +117,13 @@ def test_volume_size_swapped_by_the_old_engine_is_found(tmp_path):
     xml.write_text('<TiltSeries VolumeDimensionsAngstrom="7570.2, 10656, 1" />')
     assert not _volume_swapped(str(tmp_path), (11520, 8184), 0.925)
     assert not _volume_swapped(str(tmp_path / 'nothing'), (11520, 8184), 0.925)
+
+
+def test_few_failed_reads_the_progress_counter_of_ts_import_alignments():
+    from easiermode.recon import few_failed
+    out = ('4/110, 2 failed, 00:10 remainingFailed to process TS_03.tomostar\n'
+           '109/110, 3 failed, 00:00 remaining110/110, 3 failed, 00:00 remaining\nFinished processing in 00:00:20\n')
+    assert few_failed(out) == (107, 3)
+    assert few_failed('5/110, 3 failed, 00:08 remaining') is None      # did not reach the end
+    assert few_failed('110/110, 60 failed, 00:00 remaining') is None   # too many failed
+    assert few_failed('Finished: 3975 processed, 2 failed') == (3975, 2)

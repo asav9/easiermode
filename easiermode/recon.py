@@ -387,15 +387,21 @@ def ts_names(work):
 
 
 FINISHED_RE = re.compile(r'Finished: (\d+) processed, (\d+) failed')
+PROGRESS_FAILED_RE = re.compile(r'(\d+)/(\d+), (\d+) failed')
 
 
 def few_failed(out, limit=0.1):
     """WarpTools exits with 1 when any item failed, even 2 of 3977 movies ('Finished: 3975 processed, 2 failed').
     Returns (processed, failed) when some, but at most `limit` of all items failed; else None."""
     m = FINISHED_RE.findall(out or '')
-    if not m:
-        return None
-    ok, bad = int(m[-1][0]), int(m[-1][1])
+    if m:
+        ok, bad = int(m[-1][0]), int(m[-1][1])
+    else:  # ts_import_alignments etc. print only the progress counter: '110/110, 3 failed, 00:00 remaining'
+        m = PROGRESS_FAILED_RE.findall(out or '')
+        if not m or m[-1][0] != m[-1][1]:
+            return None
+        bad = int(m[-1][2])
+        ok = int(m[-1][1]) - bad
     if ok > 0 and 0 < bad <= limit * (ok + bad):
         return ok, bad
     return None
@@ -934,6 +940,18 @@ def _settings_once(s, c, runner):
     return 0
 
 
+def _few_failed_ok(runner, i, code, out):
+    """WarpTools exits with 1 when a few items failed (for example the TS that AreTomo3 could not align, at step
+    5 with --allow-failed). Those are marked as unselected and left out; returns 0 then, else the code."""
+    if code and few_failed(out):
+        n_ok, n_bad = few_failed(out)
+        runner.say('WARNING: step %d (%s): %d of %d items failed and were marked as unselected (WarpTools '
+                   'then exits with 1). That few is harmless; they are left out and the run goes on.'
+                   % (i, STEP_NAMES[i - 1], n_bad, n_ok + n_bad))
+        return 0
+    return code
+
+
 def _one_step(s, c, i, runner, gpus, force_align, allow_failed):
     """One WarpTools/AreTomo3 step. Returns an exit code."""
     work = s['work']
@@ -972,7 +990,8 @@ def _one_step(s, c, i, runner, gpus, force_align, allow_failed):
             if abs(stack_apix - s['proc_apix']) > 0.01:
                 runner.say('WARNING: .st pixel %s A differs from the expected processing pixel %s A; '
                            'using the .st value' % (stack_apix, s['proc_apix']))
-            code, _ = runner.run(c[5].format(stack_apix=_num(stack_apix)))
+            code, out = runner.run(c[5].format(stack_apix=_num(stack_apix)), capture=True)
+            code = _few_failed_ok(runner, i, code, out)
         elif i == 7:
             code, out = runner.run(c['hand_check'], capture=True)
             corr = parse_hand(out)
@@ -988,12 +1007,7 @@ def _one_step(s, c, i, runner, gpus, force_align, allow_failed):
                 code, _ = runner.run(c['hand_flip'])
         else:
             code, out = runner.run(c[i], capture=True)
-            if code and few_failed(out):
-                n_ok, n_bad = few_failed(out)
-                runner.say('WARNING: step %d (%s): %d of %d items failed and were marked as unselected (WarpTools '
-                           'then exits with 1). That few is harmless; they are left out and the run goes on.'
-                           % (i, STEP_NAMES[i - 1], n_bad, n_ok + n_bad))
-                code = 0
+            code = _few_failed_ok(runner, i, code, out)
         if code:
             runner.say('ERROR: step %d (%s) failed with exit %d; stopping. Read the lines above.'
                        % (i, STEP_NAMES[i - 1], code))
