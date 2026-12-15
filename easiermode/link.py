@@ -458,6 +458,14 @@ def run_link(cfg, apply=False, skip_incomplete=None, keep=None, show=10):
     if cfg_fpt and len(fpt) == 1 and fpt[0] and str(cfg_fpt) != fpt[0]:
         warnings.append('acquisition.frames_per_tilt in the config (%s) differs from the mdocs (%s)' % (cfg_fpt, fpt[0]))
 
+    # easiermode is built and tested for SerialEM TIFF movies from a Gatan K3 (super-resolution) only
+    other = sorted({os.path.splitext(n)[1].lower() or '(none)' for n in referenced} - {'.tif', '.tiff'})
+    if other:
+        warnings.insert(0, 'movies in %s format: easiermode is built and tested ONLY for TIFF movies from a Gatan K3 '
+                           '(super-resolution, SerialEM). Other cameras and formats (Falcon MRC/EER, Tomo5) are '
+                           'NOT tested: the gain, pixel binning, EER frame grouping and tilt axis may be wrong. '
+                           'Check the results carefully.' % ', '.join(other))
+
     unref = sorted(n for n in file_index if TILT_MOVIE_RE.search(n) and n not in referenced)
     log('')
     log('[5] Frames')

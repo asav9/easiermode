@@ -44,8 +44,11 @@ guide and does the steps below for you. The rest is for doing it by hand, and fo
 - Linux with an NVIDIA GPU: a workstation, or an HPC cluster with Slurm.
 - `conda` (Miniforge or Miniconda). Check: `conda --version` prints a version.
 - About 40 GB free for easiermode and its tools, and about 11 GB per tilt series for the results.
-- Raw data from SerialEM: one `.mdoc` per tilt series and its movies (`.tif`, `.eer` or `.mrc`), plus the gain
-  reference if your camera needs one (found automatically).
+- Raw data from SerialEM: one `.mdoc` per tilt series and its TIFF movies, plus the gain reference (found
+  automatically).
+- **Built and tested for a Gatan K3 camera (super-resolution, TIFF movies) with SerialEM.** Other cameras and
+  formats (Falcon `.mrc` or `.eer`, Thermo Fisher Tomography 5) are not tested yet: easiermode warns when it
+  sees them, and the gain, pixel binning, EER frame grouping and tilt axis may then be wrong.
 - **Not for people who already use easymode on their own** (in the same user account). easymode keeps its
   settings in `~/easymode/settings.txt`, and easiermode sets the AreTomo3 there to its own; your own easymode
   runs would then use a different AreTomo3 without telling you. Use easymode directly instead, or easiermode
