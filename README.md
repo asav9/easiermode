@@ -111,7 +111,7 @@ easiermode run --src <raw data folder> --work <working folder> --apix 0.925 --do
 | Option | Default | What it does |
 |---|---|---|
 | `--thickness <A>` | 3000 | tomogram thickness (e.g. 2000 for a thin lamella, 5000 for a thick sample) |
-| `--denoise iso` | off | denoise after the reconstruction (`iso` recommended; also `ddw`, `n2n`) |
+| `--denoise iso` | off | denoise after the reconstruction: `iso` (distilled from IsoNet2, fills the missing wedge; recommended), `ddw` (distilled from DeepDeWedge, also fills the wedge) or `n2n` (noise2noise, denoising only) |
 | `--missalignment pretrained` | off | better tilt-series alignment with MissAlignment (+ about 3 min per tilt series) |
 | `--segment membrane,ribosome` | off | segment these easymode features after the reconstruction |
 | `--tilt-axis <deg>` | -84.2 | only for data from another microscope or camera |
@@ -187,7 +187,7 @@ per tilt series of about 35 tilts, 300 nm thick:
 | `warp_tiltseries/reconstruction/*.mrc` | ~0.5 GB | **Keep.** Your tomograms. |
 | `warp_tiltseries/*.xml`, `easiermode.yaml`, the logs, `mdoc_clean/`, `raw_frames/`, `tomostar/` | small | **Keep.** The record of how everything was made (`raw_frames/` holds only links). |
 | `warp_tiltseries/tiltstack/<TS>/<TS>.st` and `<TS>_Vol.mrc` | ~4 GB | When the tomograms are final. Keep the `.aln` file and the `_Imod/` folder next to them. Only a run that aligns again (`--apix`, `--dose`, `--gain`, `--tilt-axis` changed) needs them, and then remakes them by itself (about 20 s per tilt series). |
-| `warp_tiltseries/reconstruction/even/` and `odd/` | ~1 GB | Half tomograms, needed only for `--denoise n2n` or `ddw`. With `iso`, once denoising is done. |
+| `warp_tiltseries/reconstruction/even/` and `odd/` | ~1 GB | Half tomograms. easiermode's denoising does not use them (all three methods denoise the full tomogram); keep them only for your own denoiser training or other tools. |
 | `missalignment_old_<time>/`, `warp_tiltseries/xml_before_missalignment_<time>/` | small to medium | Backups that easiermode made before a newer run; delete when you are happy with the new results. |
 | `denoised_iso_2/`, `_3/`, ... | ~1 GB | Earlier denoised versions you kept for comparison; delete the ones you do not need. |
 
@@ -275,7 +275,8 @@ cite their work. Please cite them when you publish results made with easiermode.
 | AreTomo3 | BSD-3-Clause | Peck A, Yu Y, Paraan M, et al., Zheng S. AreTomoLive: automated reconstruction of comprehensively corrected and denoised cryo-electron tomograms in real time and at high throughput. *Nat Methods* 23, 1121-1125 (2026). [doi:10.1038/s41592-026-03093-y](https://doi.org/10.1038/s41592-026-03093-y) |
 | | | Zheng S, Wolff G, Greenan G, et al., Agard DA. AreTomo: An integrated software package for automated marker-free, motion-corrected cryo-electron tomographic alignment and reconstruction. *J Struct Biol X* 6, 100068 (2022). [doi:10.1016/j.yjsbx.2022.100068](https://doi.org/10.1016/j.yjsbx.2022.100068) |
 | easymode | GPL-3.0-or-later | So-Last MGF, Hale T, Burt A, Allegretti M. Easymode: general pretrained networks for cellular cryo-ET enable flexible approaches to subtomogram averaging. *bioRxiv* (2026). [doi:10.64898/2026.05.19.726344](https://doi.org/10.64898/2026.05.19.726344) |
-| easymode denoiser (`--denoise`) | (part of easymode) | Distilled from IsoNet2; easymode asks to cite it when you use the denoised tomograms: Liu YT, Fan H, Jih J, Tran L, Zhang X, Zhou ZH. IsoNet2 determines cellular structures at submolecular resolution without averaging. *bioRxiv* (2025). [doi:10.64898/2025.12.09.693325](https://doi.org/10.64898/2025.12.09.693325) |
+| easymode denoiser `--denoise iso` | (part of easymode) | Distilled from IsoNet2; easymode asks to cite it when you use these tomograms: Liu YT, Fan H, Jih J, Tran L, Zhang X, Zhou ZH. IsoNet2 determines cellular structures at submolecular resolution without averaging. *bioRxiv* (2025). [doi:10.64898/2025.12.09.693325](https://doi.org/10.64898/2025.12.09.693325) |
+| easymode denoiser `--denoise ddw` | (part of easymode) | Distilled from DeepDeWedge; easymode asks to cite it: Wiedemann S, Heckel R. A deep learning method for simultaneous denoising and missing wedge reconstruction in cryogenic electron tomography. *Nat Commun* 15, 8255 (2024). [doi:10.1038/s41467-024-51438-y](https://doi.org/10.1038/s41467-024-51438-y) |
 | MissAlignment | BSD-3-Clause | Chaillet ML, van Loenhout J, Leung MR, Burt A, Tegunov D. MissAlignment teaches itself better cryo-ET tilt-series alignment by making it worse. *bioRxiv* (2026). [doi:10.64898/2026.04.29.721716](https://doi.org/10.64898/2026.04.29.721716) |
 
 Preprints may since have been published in a journal; check the tool's own page for its current citation.
