@@ -120,8 +120,8 @@ Each dataset (project):
 | not CUI / not export-controlled | yes | required |
 | raw data folder of THIS dataset | `/data/raw/20261116_x` | the folder with the .mdoc and movie files; differs per project |
 | working folder (new) | `/scratch/<you>/proj1` | your own space, outside the raw data; created by `init`; about 11 GB per tilt series; on the HPC it must be on storage the compute nodes see |
-| microscope and camera | Krios + Gatan K3, TIFF | easiermode is built and tested for this only. Anything else (Falcon, `.eer`/`.mrc` movies, Tomography 5): say it is not tested, and ask for the tilt axis below |
-| tilt axis (degrees) | -84.2 (Krios + K3) | ask ONLY when the camera is not a Gatan K3 or the microscope is another one: the in-plane tilt axis AreTomo should use, from the facility (it is not always the mdoc value). Unknown: use `--tilt-axis measure` in the run command (it stops after measuring; show the user the value and how many tilt series agree, then run again with `--tilt-axis <value>`). `init` stops with an `ERROR` about the tilt axis when the mdocs look like another microscope and `--tilt-axis` was not given |
+| microscope and camera | Krios + Gatan K3, TIFF | easiermode is built and tested for this only. Anything else (Falcon, `.eer`/`.mrc` movies, Tomography 5): say it is not tested |
+| tilt axis | -84.2 / a number / measure | ALWAYS ask, with the choices below |
 | pixel size of the frames (A/px) | 0.925 | example: Krios + K3 super-resolution |
 | exposure per TILT (e/A^2) | 3.7 | dose of ONE tilt image, not per frame, not total |
 | tomogram thickness (A) | 3000 (default) | ask: the default is 3000 A = 300 nm; what should it be? See the choices below |
@@ -170,6 +170,19 @@ mask per feature and tomogram). Any of: `membrane`, `ribosome`, `microtubule`, `
 - Cons: each feature adds time; masks for features that are rare or unlike the training data (e.g. ribosomes in
   dense tissue) can be weak or empty: always look at them. More features = longer run.
 - `off` (default) if not needed now; it can be run later on the same tomograms (`easiermode post`).
+
+Tilt axis (`--tilt-axis`): the direction, in the image, of the axis the stage tilts around. It is set by the
+microscope, magnification and camera (not by the acquisition scheme, e.g. PACEtomo), and AreTomo3 gets it fixed
+for every tilt series. Ask: "Which tilt axis should AreTomo3 use?"
+- `-84.2` (default): the Krios + Gatan K3 easiermode was built on. Only for that microscope and camera.
+- a number: the value your facility gives for AreTomo3 at this magnification and camera (often NOT the mdoc
+  value: on the Krios + K3 the mdoc says 84.3 and AreTomo3 needs -84.2).
+- `measure` (recommended when unknown): motion correction and tilt stacks first, then AreTomo3 searches the axis
+  on 5 tilt series (about 1 min each) and easiermode reports the value most of them give, and stops. Show the user
+  the table and the value, then run the same command again with `--tilt-axis <value>` (the motion correction is
+  kept). Measure once per microscope, magnification and camera; again after a service or camera change.
+`init`/`run` stop with an `ERROR` about the tilt axis when the mdocs look like another microscope and no
+`--tilt-axis` was given.
 
 Tomogram thickness (`--thickness`, in A; 10 A = 1 nm): the height (z) of the reconstructed volume. Ask: "The
 default is 3000 A (300 nm). What thickness do you want?"
@@ -323,7 +336,7 @@ e.g. `..._Oct16_11.04.53.dm4`; compared with `DateTime` in the mdocs) and prints
 check it. If the gain changed DURING the dataset, the warning says so: split it into two projects (new working
 folders) with `--keep` and `--gain`.
 ```bash
-easiermode run --src <raw> --work <work> --apix <apix> --dose <dose> --thickness <A, default 3000> \
+easiermode run --src <raw> --work <work> --apix <apix> --dose <dose> --tilt-axis <-84.2|deg|measure> --thickness <A, default 3000> \
      --missalignment <off|pretrained|train> --denoise <off|iso|ddw|n2n> --segment <membrane,ribosome> --apply
 ```
 Where it runs:
@@ -346,7 +359,7 @@ each job takes a whole node (`--exclusive`, see 3f) and so all its GPUs.
 
 What each step does and what to expect:
 - **4b. init** writes the project file `<work>/easiermode.yaml`. Leave out `--denoise` / `--segment` if not
-  wanted. The `gain reference` line says which file it found. Optional: `--denoise-out <folder>`, `--segment-out <folder>`, `--tilt-axis <deg>`.
+  wanted. The `gain reference` line says which file it found. Optional: `--denoise-out <folder>`, `--segment-out <folder>`.
   Expect: `tools: 0 FAIL`, your values under `[3]`, `RESULT: wrote`. Run again with other values, it rewrites
   the file (the old one is kept as `easiermode.yaml.bak_<time>`); with the same values it says `already identical`.
 - **4c. link** links the raw movies and cleans the mdocs (the raw data is never changed). Expect: the number of
