@@ -36,7 +36,8 @@ are not allowed): upload `USER_GUIDE.md` (from this repository) and paste:
 Already set up and something went wrong? Give the assistant `docs/TROUBLESHOOTING.md` too, with the output of
 `easiermode status` and the last 30 lines of the newest log.
 
-Prefer to do it by hand? Follow the steps below.
+**Using an AI agent (such as Claude Code)? Then, after the clone in Step 1, you do not need the rest of this page:** the agent reads the
+guide and does the steps below for you. The rest is for doing it by hand, and for looking things up.
 
 ## What you need
 
