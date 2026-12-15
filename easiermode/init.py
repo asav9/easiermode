@@ -24,6 +24,43 @@ _MONTHS = {m: i for i, m in enumerate(('jan', 'feb', 'mar', 'apr', 'may', 'jun',
                                        'nov', 'dec'), 1)}
 
 
+def mdoc_axes(src, limit=5):
+    """Tilt axis angles in the headers of up to `limit` tilt-series mdocs in src (top level, one listing)."""
+    from .link import AXIS_RE, TS_MDOC_RE
+    try:
+        names = sorted(n for n in os.listdir(src) if TS_MDOC_RE.search(n))[:limit]
+    except OSError:
+        return []
+    out = []
+    for n in names:
+        try:
+            with open(os.path.join(src, n), errors='replace') as fh:
+                for i, line in enumerate(fh):
+                    m = AXIS_RE.search(line)
+                    if m:
+                        out.append(float(m.group(1)))
+                        break
+                    if i > 200:
+                        break
+        except OSError:
+            continue
+    return out
+
+
+def axis_problem(axis, src):
+    """An error text when the default tilt axis is used for mdocs from another microscope or camera, else None."""
+    if axis is None or abs(float(axis) - config.DEFAULT_TILT_AXIS) > 0.01:
+        return None                          # set on purpose (--tilt-axis or edited config)
+    axes = mdoc_axes(src)
+    odd = sorted({a for a in axes if abs(abs(a) - config.DEFAULT_MDOC_AXIS) > 3})
+    if not odd:
+        return None
+    return ('the mdocs say tilt axis %s, but the default tilt axis (%s) is for the Krios + Gatan K3 easiermode was '
+            'built on (its mdocs say %s). This data is from another microscope or camera: ask your facility for the '
+            'tilt axis AreTomo should use and give it with --tilt-axis <degrees>.'
+            % (', '.join('%g' % a for a in odd), config.DEFAULT_TILT_AXIS, config.DEFAULT_MDOC_AXIS))
+
+
 def ts_start_times(src):
     """{tilt-series mdoc name: earliest DateTime in it} for the *_ts_NNN.mrc.mdoc files in src (one listing)."""
     from .link import TS_MDOC_RE
@@ -333,6 +370,9 @@ def run_init(src, work, name=None, raw_root=None, site=None, apply=False, missal
     import yaml
     cfg = yaml.safe_load(text)
     cfg['missalignment']['mode'] = config.normalize_ma_mode(cfg['missalignment'].get('mode'))
+    ax_problem = axis_problem((cfg.get('acquisition') or {}).get('tilt_axis'), src)
+    if ax_problem:
+        problems.append(ax_problem)
     n_fail, n_warn = check_tools(cfg, log)
     log('    tools: %d FAIL, %d WARN' % (n_fail, n_warn))
 

@@ -48,7 +48,8 @@ guide and does the steps below for you. The rest is for doing it by hand, and fo
   automatically).
 - **Built and tested for a Gatan K3 camera (super-resolution, TIFF movies) with SerialEM.** Other cameras and
   formats (Falcon `.mrc` or `.eer`, Thermo Fisher Tomography 5) are not tested yet: easiermode warns when it
-  sees them, and the gain, pixel binning, EER frame grouping and tilt axis may then be wrong.
+  sees them, and the gain, pixel binning, EER frame grouping and tilt axis may then be wrong. The tilt axis
+  differs between microscopes: for other data easiermode stops and asks for `--tilt-axis <degrees>`.
 - **Not for people who already use easymode on their own** (in the same user account). easymode keeps its
   settings in `~/easymode/settings.txt`, and easiermode sets the AreTomo3 there to its own; your own easymode
   runs would then use a different AreTomo3 without telling you. Use easymode directly instead, or easiermode
@@ -118,7 +119,7 @@ easiermode run --src <raw data folder> --work <working folder> --apix 0.925 --do
 | `--denoise iso` | off | denoise after the reconstruction: `iso` (distilled from IsoNet2, fills the missing wedge; recommended), `ddw` (distilled from DeepDeWedge, also fills the wedge) or `n2n` (noise2noise, denoising only) |
 | `--missalignment pretrained` | off | better tilt-series alignment with MissAlignment (+ about 3 min per tilt series) |
 | `--segment membrane,ribosome` | off | segment these easymode features after the reconstruction |
-| `--tilt-axis <deg>` | -84.2 | only for data from another microscope or camera |
+| `--tilt-axis <deg>` | -84.2 (Krios + K3) | needed for data from another microscope or camera: ask your facility. `init`/`run` stop and ask for it when the mdocs look like another microscope |
 | `--gain <file>` | found automatically | the gain reference, if the automatic choice is wrong |
 
 Time: about 4 min per tilt series per GPU for the reconstruction, plus about 3 min each for MissAlignment and

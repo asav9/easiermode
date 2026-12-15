@@ -13,6 +13,9 @@ CONFIG_NAME = 'easiermode.yaml'
 # Default tilt axis: AreTomo-tested value for the Krios + K3 this was developed on (the mdoc may differ).
 # Check it for your microscope and give easiermode init --tilt-axis if it differs.
 DEFAULT_TILT_AXIS = -84.2
+# The mdoc header (SerialEM 'Tilt axis angle') of that Krios + K3 says 84.3. If a project's mdocs say something
+# else, it is another microscope or camera: easiermode init then asks for --tilt-axis instead of using the default.
+DEFAULT_MDOC_AXIS = 84.3
 # Default tomogram thickness in A (300 nm); easiermode init --thickness.
 DEFAULT_THICKNESS = 3000
 # Pretrained MissAlignment models live in the repo (models/missalignment, used as MISS_ALIGNMENT_CACHE_DIR).

@@ -121,3 +121,23 @@ def test_denoise_goes_to_a_new_numbered_folder_when_the_tomograms_were_remade(tm
     assert post.post_settings(cfg)['denoise']['output'] == 'denoised_iso_2'        # stopped run: same folder again
     cfg['denoise']['overwrite'] = True
     assert post.post_settings(cfg)['denoise']['output'] == 'denoised_iso'          # overwrite: no new folder
+
+
+def _mdoc(d, name, axis):
+    import os
+    with open(os.path.join(str(d), name), 'w') as fh:
+        fh.write('PixelSpacing = 0.93\n[T = SerialEM: Tilt axis angle = %s, binning = 1]\n[ZValue = 0]\n' % axis)
+
+
+def test_default_axis_is_fine_for_krios_k3_mdocs(tmp_path):
+    from easiermode import init
+    _mdoc(tmp_path, 'TS_1_ts_001.mrc.mdoc', 84.3)
+    assert init.axis_problem(-84.2, str(tmp_path)) is None
+
+
+def test_default_axis_with_other_microscope_asks_for_tilt_axis(tmp_path):
+    from easiermode import init
+    _mdoc(tmp_path, 'TS_1_ts_001.mrc.mdoc', -95.6)
+    p = init.axis_problem(-84.2, str(tmp_path))
+    assert p and '--tilt-axis' in p and '-95.6' in p
+    assert init.axis_problem(-95.0, str(tmp_path)) is None        # given on purpose: accepted
