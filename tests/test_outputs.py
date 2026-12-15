@@ -168,3 +168,15 @@ def test_allow_failed_leaves_unaligned_ts_out_of_later_checks(tmp_path):
     c = {i: 'tool step %d' % i for i in range(1, 9)}
     assert recon._one_step(s, c, 8, _SilentRunner(), [0], False, False) == 1      # without --allow-failed: stop
     assert recon._one_step(s, c, 8, _SilentRunner(), [0], False, True) == 0       # with it: TS_2 left out
+
+
+def test_allow_failed_moves_unaligned_tomostar_out_of_warps_input(tmp_path):
+    w = _project(tmp_path)
+    (tmp_path / 'mdoc_clean' / 'TS_2.mrc.mdoc').write_text('x')
+    (tmp_path / 'tomostar' / 'TS_2.tomostar').write_text('x')
+    said = []
+    assert recon.leave_out_unaligned(w, said.append) == ['TS_2']
+    assert not (tmp_path / 'tomostar' / 'TS_2.tomostar').exists()
+    assert (tmp_path / recon.LEFT_OUT_DIR / 'TS_2.tomostar').exists()
+    assert (tmp_path / 'tomostar' / 'TS_1.tomostar').exists()
+    assert recon.leave_out_unaligned(w, said.append) == []     # second time: nothing left to move

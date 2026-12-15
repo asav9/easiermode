@@ -413,6 +413,26 @@ def no_aln(work):
             if not os.path.isfile(os.path.join(work, 'warp_tiltseries', 'tiltstack', t, t + '.aln'))]
 
 
+LEFT_OUT_DIR = 'tomostar_left_out'
+
+
+def leave_out_unaligned(work, say):
+    """--allow-failed: move tomostar/<ts>.tomostar of TS without an AreTomo3 .aln to tomostar_left_out/, so the
+    WarpTools steps after the import no longer see them. 'Unselected' is not enough: ts_defocus_hand still reads
+    them and crashes on their NaN defocus. Move the files back to tomostar/ to use those TS again."""
+    moved = []
+    for t in no_aln(work):
+        src = os.path.join(work, 'tomostar', t + '.tomostar')
+        if os.path.isfile(src):
+            os.makedirs(os.path.join(work, LEFT_OUT_DIR), exist_ok=True)
+            shutil.move(src, os.path.join(work, LEFT_OUT_DIR, t + '.tomostar'))
+            moved.append(t)
+    if moved:
+        say('--allow-failed: moved %d .tomostar without an AreTomo3 alignment to %s/ (WarpTools no longer sees '
+            'them; move them back to tomostar/ to use them again): %s' % (len(moved), LEFT_OUT_DIR, ', '.join(moved)))
+    return moved
+
+
 def check_outputs(work, steps, ext, skip_ts=()):
     """Files each requested step must leave behind. Returns a list of problems (empty: all there).
     easymode and WarpTools can end with exit code 0 and no error message without having done anything (a wrong
@@ -966,6 +986,8 @@ def _one_step(s, c, i, runner, gpus, force_align, allow_failed):
     todo = [i]
     for i in todo:
         _step(runner, i)
+        if allow_failed and i >= 5:
+            leave_out_unaligned(work, runner.say)
         if i == 4:
             n_ok, failed = run_aretomo(s, runner, gpus, force=force_align)
             report_axes(s, runner)
