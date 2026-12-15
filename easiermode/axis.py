@@ -287,7 +287,7 @@ def run_axis(cfg, apply=False, tol=2.0, show=40):
 # measuring an unknown tilt axis (easiermode axis --measure; easiermode run --tilt-axis measure)
 
 MEASURE_DIR = 'axis_measure'
-MEASURE_TOL = 2.0          # degrees: tilt series within this of the answer count as agreeing
+MEASURE_WINDOW = 10.0      # degrees from the 90-degree line still accepted as a tilt axis (80-100, -80..-100)
 
 
 def fold180(d):
@@ -295,20 +295,28 @@ def fold180(d):
     return (d + 90.0) % 180.0 - 90.0
 
 
-def axis_consensus(rots, tol=MEASURE_TOL):
-    """rots: {ts: AreTomo ROT}. Returns dict(value, folded, agree, n, raw_groups) or None.
-    value: the ROT most tilt series have (of the two 180-degree directions, the one more of them chose)."""
+def axis_consensus(rots, window=MEASURE_WINDOW):
+    """rots: {ts: AreTomo ROT}. Tilt axes of microscopes are close to 90 degrees (e.g. -84.2 / 95.8 on a Krios + K3),
+    so values more than `window` degrees from the 90-degree line (ignoring the 180-degree direction) are failed
+    searches and are dropped; the rest are averaged. If most values are far from 90, nothing is dropped (another
+    kind of microscope) and that is reported. Returns dict or None:
+    value (in the 180-degree direction most kept tilt series chose), folded, sd, kept, dropped, n, same_dir,
+    all_far."""
     if not rots:
         return None
-    vals = list(rots.values())
-    ref = fold180(vals[0])
-    rel = [fold180(fold180(v) - ref) for v in vals]                  # around the first value: no jump at +-90
-    folded = fold180(ref + statistics.median(rel))
-    agree = [ts for ts, v in rots.items() if abs(fold180(v - folded)) <= tol]
-    near = [ts for ts in agree if abs(wrap180(rots[ts] - folded)) <= 90]
-    value = folded if len(near) >= len(agree) - len(near) else wrap180(folded + 180.0)
-    return {'value': round(value, 1), 'folded': round(folded, 1), 'agree': len(agree), 'n': len(rots),
-            'same_dir': max(len(near), len(agree) - len(near))}
+    kept = [ts for ts, v in rots.items() if 90.0 - abs(fold180(v)) <= window]
+    all_far = len(kept) * 2 < len(rots)
+    if all_far:
+        kept = list(rots)
+    ref = fold180(rots[kept[0]])
+    rel = [fold180(fold180(rots[ts]) - ref) for ts in kept]          # around the first value: no jump at +-90
+    folded = fold180(ref + statistics.mean(rel))
+    sd = statistics.stdev(rel) if len(rel) > 1 else 0.0
+    near = [ts for ts in kept if abs(wrap180(rots[ts] - folded)) <= 90]
+    value = folded if len(near) * 2 >= len(kept) else wrap180(folded + 180.0)
+    return {'value': round(value, 1), 'folded': round(folded, 1), 'sd': round(sd, 1), 'kept': kept,
+            'dropped': [ts for ts in rots if ts not in kept], 'n': len(rots),
+            'same_dir': max(len(near), len(kept) - len(near)), 'all_far': all_far, 'window': window}
 
 
 def pick_spread(names, n):
@@ -403,26 +411,34 @@ def measure_axis(cfg, apply=False, n=5, say=None):
         if r is not None:
             rots[ts] = r
     res = axis_consensus(rots)
+    used = lambda ts: ('failed' if ts not in rots else 'used' if res and ts in res['kept'] else 'dropped')
     with open(os.path.join(out, 'axis_measure.csv'), 'w', newline='') as fh:
         w = csv.writer(fh)
-        w.writerow(['tilt_series', 'aretomo_axis', 'axis_without_180'])
+        w.writerow(['tilt_series', 'aretomo_axis', 'axis_without_180', 'result'])
         for ts in chosen:
-            w.writerow([ts, _f(rots.get(ts)), _f(fold180(rots[ts])) if ts in rots else ''])
+            w.writerow([ts, _f(rots.get(ts)), _f(fold180(rots[ts])) if ts in rots else '', used(ts)])
     log('')
     log('AreTomo3 tilt axis per tilt series (degrees; the second value ignores the 180-degree direction):')
     for ts in chosen:
-        log('    %-28s %8s %8s' % (ts, _f(rots.get(ts)), _f(fold180(rots[ts])) if ts in rots else 'failed'))
+        log('    %-28s %8s %8s   %s' % (ts, _f(rots.get(ts)), _f(fold180(rots[ts])) if ts in rots else '', used(ts)))
     if not res:
         log('ERROR: AreTomo3 gave no tilt axis for any of them; see the aretomo3.log files in %s' % out)
         return 1, None
     log('')
-    log('Most of them say: %s degrees (%d of %d within %.0f degrees, ignoring the 180-degree direction; '
-        '%d of those in this direction). Table: %s'
-        % (_f(res['value'], '%.1f'), res['agree'], res['n'], MEASURE_TOL, res['same_dir'],
+    if res['all_far']:
+        log('WARNING: most tilt series gave an axis more than %.0f degrees from 90 (80-100). Tilt axes are usually '
+            'near 90; this may be a failed search or a microscope with another camera orientation. Nothing was '
+            'dropped; ask your facility before using this value.' % res['window'])
+    elif res['dropped']:
+        log('Dropped (more than %.0f degrees from 90, a failed search): %s'
+            % (res['window'], ', '.join('%s %s' % (ts, _f(rots[ts], '%.1f')) for ts in res['dropped'])))
+    log('Tilt axis: %s degrees = mean of %d of %d tilt series (spread +-%.1f degrees; %d of them in this '
+        '180-degree direction). Table: %s'
+        % (_f(res['value'], '%.1f'), len(res['kept']), res['n'], res['sd'], res['same_dir'],
            os.path.join(out, 'axis_measure.csv')))
-    if res['agree'] * 2 <= res['n'] or (res['n'] > 1 and res['agree'] < 2):
-        log('WARNING: the tilt series do not agree well. Check the tilt series (thumbnails, dark tilts) or ask '
-            'your facility before using this value.')
+    if not res['all_far'] and (len(res['kept']) * 2 <= res['n'] or res['sd'] > 2.0 or len(res['kept']) < 2):
+        log('WARNING: few tilt series kept or a large spread. Check the tilt series (thumbnails, dark tilts) or '
+            'ask your facility before using this value.')
     log('    (the 180-degree direction is checked later: easiermode axis lines the tilt series up and the '
         'handedness check in step 7 decides the hand)')
     return 0, res

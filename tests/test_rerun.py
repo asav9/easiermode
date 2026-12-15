@@ -160,13 +160,16 @@ def test_new_aretomo_axis_setting_is_no_change_for_old_projects(tmp_path):
     assert progress.rerun_plan(_cfg(tmp_path, recon__aretomo_axis='fixed'))['action'] == 'nothing'
 
 
-def test_axis_consensus_ignores_the_180_direction():
+def test_axis_consensus_drops_far_from_90_and_averages():
     from easiermode.axis import axis_consensus, fold180, pick_spread
     assert round(fold180(95.8), 1) == -84.2 and round(fold180(-84.2), 1) == -84.2
-    r = axis_consensus({'a': -84.1, 'b': 95.9, 'c': -84.3, 'd': -84.2, 'e': 10.0})
-    assert (r['value'], r['agree'], r['n'], r['same_dir']) == (-84.2, 4, 5, 3)
-    r = axis_consensus({'a': 89.5, 'b': -89.6, 'c': 89.8})             # around +-90: no jump
-    assert r['agree'] == 3 and abs(abs(r['value']) - 89.7) < 0.3
+    r = axis_consensus({'a': -84.0, 'b': 96.0, 'c': -84.5, 'd': -83.5, 'e': -35.7, 'f': 28.7})
+    assert r['dropped'] == ['e', 'f'] and not r['all_far']
+    assert (r['value'], r['same_dir']) == (-84.0, 3)                   # mean of -84, -84, -84.5, -83.5
+    r = axis_consensus({'a': 89.5, 'b': -89.7, 'c': 89.8})             # around +-90: no jump
+    assert not r['dropped'] and abs(abs(r['value']) - 89.8) < 0.3
+    r = axis_consensus({'a': 2.0, 'b': 3.0, 'c': -84.0})               # most far from 90: nothing dropped, reported
+    assert r['all_far'] and not r['dropped']
     picked = pick_spread(list('abcdefghij'), 3)
     assert len(picked) == 3 and picked[0] == 'a' and picked[-1] == 'j'
 

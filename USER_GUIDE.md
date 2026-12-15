@@ -178,7 +178,8 @@ for every tilt series. Ask: "Which tilt axis should AreTomo3 use?"
 - a number: the value your facility gives for AreTomo3 at this magnification and camera (often NOT the mdoc
   value: on the Krios + K3 the mdoc says 84.3 and AreTomo3 needs -84.2).
 - `measure` (recommended when unknown): motion correction and tilt stacks first, then AreTomo3 searches the axis
-  on 5 tilt series (about 1 min each) and easiermode reports the value most of them give, and stops. Show the user
+  on 5 tilt series (about 1 min each) and easiermode drops values more than 10 degrees from 90 (failed searches; tilt axes are near 90),
+  averages the rest and stops. Show the user
   the table and the value, then run the same command again with `--tilt-axis <value>` (the motion correction is
   kept). Measure once per microscope, magnification and camera; again after a service or camera change.
 `init`/`run` stop with an `ERROR` about the tilt axis when the mdocs look like another microscope and no

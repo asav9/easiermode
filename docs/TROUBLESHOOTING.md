@@ -42,7 +42,7 @@ about them. Most are checked automatically; this list explains the messages.
   `--tilt-axis`). Without a fixed axis AreTomo3 can choose a different axis per tilt series and distort tomograms.
   Data from another microscope: `init`/`run` stop and ask for `--tilt-axis`. Unknown? Measure it once per
   microscope, magnification and camera: `easiermode run ... --tilt-axis measure` makes the tilt stacks, lets
-  AreTomo3 search the axis on 5 tilt series (in `axis_measure/`), prints the value most of them give and stops;
+  AreTomo3 search the axis on 5 tilt series (in `axis_measure/`), drops values more than 10 degrees from 90 (failed searches), prints the mean of the rest and stops;
   run the same command again with `--tilt-axis <that value>` (the motion correction is kept). Measure again after
   a change of magnification or camera, or a service of the microscope. `recon.aretomo_axis` in `easiermode.yaml`:
   `fixed` (default, tested), `refine` (AreTomo3 refines the given axis per tilt series; not tested) or `search`
