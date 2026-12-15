@@ -38,8 +38,15 @@ about them. Most are checked automatically; this list explains the messages.
   estimate.
 - Raw-count (uint8) movies need a gain reference; `easiermode gain` converts a Gatan `.dm4`. The motion-correction
   log must not say `gain_path = null`. A gain given as `.mrc` also works (`--gain <file>.mrc`).
-- Tilt axis: easiermode always passes a fixed axis to AreTomo3 (default -84.2; set yours with
-  `easiermode init --tilt-axis`). Without a fixed axis AreTomo3 can search the full range and distort tomograms.
+- Tilt axis: easiermode passes a fixed axis to AreTomo3 (default -84.2 for a Krios + K3; set yours with
+  `--tilt-axis`). Without a fixed axis AreTomo3 can choose a different axis per tilt series and distort tomograms.
+  Data from another microscope: `init`/`run` stop and ask for `--tilt-axis`. Unknown? Measure it once per
+  microscope, magnification and camera: `easiermode run ... --tilt-axis measure` makes the tilt stacks, lets
+  AreTomo3 search the axis on 5 tilt series (in `axis_measure/`), prints the value most of them give and stops;
+  run the same command again with `--tilt-axis <that value>` (the motion correction is kept). Measure again after
+  a change of magnification or camera, or a service of the microscope. `recon.aretomo_axis` in `easiermode.yaml`:
+  `fixed` (default, tested), `refine` (AreTomo3 refines the given axis per tilt series; not tested) or `search`
+  (full search per tilt series; easiermode engine only).
 - Running `easiermode init` (or `easiermode run`) again on an existing project keeps what you set before: every
   value whose option you do not give again, and your edits by hand in `easiermode.yaml` (for example
   `segment: input`, `slurm: partition`). The line `[4] kept from the existing config` lists them; the old file is

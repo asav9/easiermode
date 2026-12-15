@@ -110,7 +110,7 @@ def easymode_json(s):
         'tilt_cor': s['tilt_cor'],
         'aretomo_atbin': s['atbin'],
         'aretomo_extra': '-DarkTol 0.01',
-        'tilt_axis_suffix': ' -1',
+        'tilt_axis_suffix': ' -1' if s.get('axis_mode', 'fixed') == 'fixed' else '',   # refine: no -1
         'alignment_angpix': s['proc_apix'],
     }
 

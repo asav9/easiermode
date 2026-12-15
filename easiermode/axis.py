@@ -281,3 +281,148 @@ def run_axis(cfg, apply=False, tol=2.0, show=40):
     log('RESULT: fixed. Warp has not seen the change yet: run easiermode recon --steps 00001111 --apply '
         '(import alignments again, then CTF, handedness, tomograms; MissAlignment too if it is on).')
     return 0 if left == 0 else 1
+
+
+# ---------------------------------------------------------------------------------------------------
+# measuring an unknown tilt axis (easiermode axis --measure; easiermode run --tilt-axis measure)
+
+MEASURE_DIR = 'axis_measure'
+MEASURE_TOL = 2.0          # degrees: tilt series within this of the answer count as agreeing
+
+
+def fold180(d):
+    """Axis direction without its 180-degree sign: -84.2 and 95.8 both -> -84.2 (range -90..90)."""
+    return (d + 90.0) % 180.0 - 90.0
+
+
+def axis_consensus(rots, tol=MEASURE_TOL):
+    """rots: {ts: AreTomo ROT}. Returns dict(value, folded, agree, n, raw_groups) or None.
+    value: the ROT most tilt series have (of the two 180-degree directions, the one more of them chose)."""
+    if not rots:
+        return None
+    vals = list(rots.values())
+    ref = fold180(vals[0])
+    rel = [fold180(fold180(v) - ref) for v in vals]                  # around the first value: no jump at +-90
+    folded = fold180(ref + statistics.median(rel))
+    agree = [ts for ts, v in rots.items() if abs(fold180(v - folded)) <= tol]
+    near = [ts for ts in agree if abs(wrap180(rots[ts] - folded)) <= 90]
+    value = folded if len(near) >= len(agree) - len(near) else wrap180(folded + 180.0)
+    return {'value': round(value, 1), 'folded': round(folded, 1), 'agree': len(agree), 'n': len(rots),
+            'same_dir': max(len(near), len(agree) - len(near))}
+
+
+def pick_spread(names, n):
+    """n names spread over the list (first, last and between), all if there are not more."""
+    if len(names) <= n:
+        return list(names)
+    step = (len(names) - 1) / float(n - 1) if n > 1 else 0
+    return [names[int(round(i * step))] for i in range(n)]
+
+
+def measure_axis(cfg, apply=False, n=5, say=None):
+    """AreTomo3 searches the tilt axis in the full range (no -TiltAxis) on up to n tilt series, in
+    <work>/axis_measure/ (the real alignments are not touched). Returns (exit code, consensus or None)."""
+    import subprocess
+    import threading
+    from . import recon
+    from .tools import list_gpus
+    log = say or Log()
+    try:
+        s = recon.recon_settings(cfg)
+    except ValueError as e:
+        log('ERROR: %s' % e)
+        return 2, None
+    work = s['work']
+    tdir = os.path.join(work, 'warp_tiltseries', 'tiltstack')
+    usable = []
+    for ts in recon._stack_dirs(work):
+        st = os.path.join(tdir, ts, ts + '.st')
+        tlt = os.path.join(tdir, ts, ts + '.rawtlt')
+        try:
+            with open(tlt) as fh:
+                n_tilts = sum(1 for l in fh if l.strip())
+        except OSError:
+            continue
+        if os.path.isfile(st) and n_tilts >= 10:
+            usable.append(ts)
+    chosen = pick_spread(usable, n)
+    out = os.path.join(work, MEASURE_DIR)
+    log('')
+    log('Measure the tilt axis: AreTomo3 searches it in the full range (no -TiltAxis) on %d tilt series, '
+        'in %s (the real alignments are not changed).' % (len(chosen), out))
+    if not chosen:
+        log('ERROR: no tilt stacks with 10 or more tilts in %s. Make them first: easiermode recon --steps '
+            '11100000 --apply (motion/CTF, import, stacks; or easiermode run --tilt-axis measure).' % tdir)
+        return 1, None
+    log('    tilt series: %s' % ', '.join(chosen))
+    log('    command per tilt series: %s' % recon.aretomo_command(s, MEASURE_DIR + '/<TS>', '<gpu>', mode='search'))
+    if not (os.path.isfile(s['aretomo']) and os.access(s['aretomo'], os.X_OK)):
+        log('ERROR: AreTomo3 not found or not executable: %s' % s['aretomo'])
+        return 1, None
+    gpus = s['gpus'] or list(range(len(list_gpus() or [])))
+    if not apply:
+        log('    cost: about 1 min of GPU per tilt series (%d GPU(s))' % max(1, len(gpus)))
+        log('RESULT: dry-run. Nothing was run. Re-run with --apply to measure.')
+        return 0, None
+    if not gpus:
+        log('ERROR: no GPU found (nvidia-smi -L)')
+        return 1, None
+    queue, lock = [], threading.Lock()
+    for ts in chosen:
+        d = os.path.join(out, ts)
+        os.makedirs(d, exist_ok=True)
+        for ext in ('.st', '.rawtlt'):
+            link = os.path.join(d, ts + ext)
+            if not os.path.lexists(link):
+                os.symlink(os.path.join(tdir, ts, ts + ext), link)
+        if recon.read_aln_rot(os.path.join(d, ts + '.aln')) is None:
+            queue.append(ts)
+        else:
+            log('    %s: measured before (kept)' % ts)
+
+    def worker(gpu):
+        while True:
+            with lock:
+                if not queue:
+                    return
+                ts = queue.pop(0)
+            cmd = recon.aretomo_command(s, os.path.join(MEASURE_DIR, ts), gpu, mode='search')
+            with open(os.path.join(out, ts, 'aretomo3.log'), 'w') as fh:
+                code = subprocess.call(['bash', '-c', cmd], cwd=work, stdout=fh, stderr=subprocess.STDOUT)
+            with lock:
+                log('    %s: AreTomo3 exit %d (log %s)' % (ts, code, os.path.join(MEASURE_DIR, ts, 'aretomo3.log')))
+
+    threads = [threading.Thread(target=worker, args=(g,)) for g in gpus]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    rots = {}
+    for ts in chosen:
+        r = recon.read_aln_rot(os.path.join(out, ts, ts + '.aln'))
+        if r is not None:
+            rots[ts] = r
+    res = axis_consensus(rots)
+    with open(os.path.join(out, 'axis_measure.csv'), 'w', newline='') as fh:
+        w = csv.writer(fh)
+        w.writerow(['tilt_series', 'aretomo_axis', 'axis_without_180'])
+        for ts in chosen:
+            w.writerow([ts, _f(rots.get(ts)), _f(fold180(rots[ts])) if ts in rots else ''])
+    log('')
+    log('AreTomo3 tilt axis per tilt series (degrees; the second value ignores the 180-degree direction):')
+    for ts in chosen:
+        log('    %-28s %8s %8s' % (ts, _f(rots.get(ts)), _f(fold180(rots[ts])) if ts in rots else 'failed'))
+    if not res:
+        log('ERROR: AreTomo3 gave no tilt axis for any of them; see the aretomo3.log files in %s' % out)
+        return 1, None
+    log('')
+    log('Most of them say: %s degrees (%d of %d within %.0f degrees, ignoring the 180-degree direction; '
+        '%d of those in this direction). Table: %s'
+        % (_f(res['value'], '%.1f'), res['agree'], res['n'], MEASURE_TOL, res['same_dir'],
+           os.path.join(out, 'axis_measure.csv')))
+    if res['agree'] * 2 <= res['n'] or (res['n'] > 1 and res['agree'] < 2):
+        log('WARNING: the tilt series do not agree well. Check the tilt series (thumbnails, dark tilts) or ask '
+            'your facility before using this value.')
+    log('    (the 180-degree direction is checked later: easiermode axis lines the tilt series up and the '
+        'handedness check in step 7 decides the hand)')
+    return 0, res

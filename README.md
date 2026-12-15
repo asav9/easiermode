@@ -119,7 +119,7 @@ easiermode run --src <raw data folder> --work <working folder> --apix 0.925 --do
 | `--denoise iso` | off | denoise after the reconstruction: `iso` (distilled from IsoNet2, fills the missing wedge; recommended), `ddw` (distilled from DeepDeWedge, also fills the wedge) or `n2n` (noise2noise, denoising only) |
 | `--missalignment pretrained` | off | better tilt-series alignment with MissAlignment (+ about 3 min per tilt series) |
 | `--segment membrane,ribosome` | off | segment these easymode features after the reconstruction |
-| `--tilt-axis <deg>` | -84.2 (Krios + K3) | needed for data from another microscope or camera: ask your facility. `init`/`run` stop and ask for it when the mdocs look like another microscope |
+| `--tilt-axis <deg>` | -84.2 (Krios + K3) | needed for data from another microscope or camera: ask your facility, or use `--tilt-axis measure` (AreTomo3 measures it on a few tilt series, prints it and stops; then run again with that value). `init`/`run` stop and ask for it when the mdocs look like another microscope |
 | `--gain <file>` | found automatically | the gain reference, if the automatic choice is wrong |
 
 Time: about 4 min per tilt series per GPU for the reconstruction, plus about 3 min each for MissAlignment and
@@ -243,7 +243,7 @@ rm -r <easiermode>                     # the folder you cloned, with its tools/ 
 | `wrapper` | lets easymode read the easiermode settings (once per easymode install; backup first) |
 | `recon` | the reconstruction: motion/CTF, alignment, MissAlignment, tomograms, then validate/denoise/segment (`--steps 00011111` to start at a given step) |
 | `resume` | continues a stopped reconstruction |
-| `axis` | checks for tilt series recorded 180 degrees rotated, and fixes them |
+| `axis` | checks for tilt series recorded 180 degrees rotated, and fixes them; `--measure`: measures an unknown tilt axis with AreTomo3 |
 | `post` | validate, denoise and segment existing tomograms |
 | `validate` | the validation report |
 | `status` | progress of a project (`--tools`: checks the tools and GPUs too) |

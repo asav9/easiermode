@@ -121,7 +121,7 @@ Each dataset (project):
 | raw data folder of THIS dataset | `/data/raw/20261116_x` | the folder with the .mdoc and movie files; differs per project |
 | working folder (new) | `/scratch/<you>/proj1` | your own space, outside the raw data; created by `init`; about 11 GB per tilt series; on the HPC it must be on storage the compute nodes see |
 | microscope and camera | Krios + Gatan K3, TIFF | easiermode is built and tested for this only. Anything else (Falcon, `.eer`/`.mrc` movies, Tomography 5): say it is not tested, and ask for the tilt axis below |
-| tilt axis (degrees) | -84.2 (Krios + K3) | ask ONLY when the camera is not a Gatan K3 or the microscope is another one: the in-plane tilt axis AreTomo should use, from the facility (it is not always the mdoc value). `init` stops with an `ERROR` about the tilt axis when the mdocs look like another microscope and `--tilt-axis` was not given |
+| tilt axis (degrees) | -84.2 (Krios + K3) | ask ONLY when the camera is not a Gatan K3 or the microscope is another one: the in-plane tilt axis AreTomo should use, from the facility (it is not always the mdoc value). Unknown: use `--tilt-axis measure` in the run command (it stops after measuring; show the user the value and how many tilt series agree, then run again with `--tilt-axis <value>`). `init` stops with an `ERROR` about the tilt axis when the mdocs look like another microscope and `--tilt-axis` was not given |
 | pixel size of the frames (A/px) | 0.925 | example: Krios + K3 super-resolution |
 | exposure per TILT (e/A^2) | 3.7 | dose of ONE tilt image, not per frame, not total |
 | tomogram thickness (A) | 3000 (default) | ask: the default is 3000 A = 300 nm; what should it be? See the choices below |

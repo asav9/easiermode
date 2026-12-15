@@ -63,6 +63,7 @@ recon:                        # easiermode recon (WarpTools + AreTomo3)
   aretomo_atbin: 4            # AreTomo -AtBin relative to the stack pixel (4 x 1.85 = 7.4 A)
   halfmaps: true              # odd/even half maps (needed for denoising)
   fix_axis180: true           # after AreTomo3: rotate TS whose axis is tilt_axis+180 back (easiermode axis)
+  aretomo_axis: fixed         # AreTomo3 tilt axis: fixed (tested) | refine (around tilt_axis) | search (full range)
 
 denoise:                      # after recon (also: easiermode post); GPU, about 3 min per tomogram with tta 4
   enabled: {dn_on}              # true = easiermode recon --apply also denoises; easiermode init --denoise

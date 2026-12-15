@@ -85,6 +85,7 @@ Plain one-line explanations for cryo-ET people who are new to programming. Add n
 - **tta (test-time augmentation)**: the network looks at rotated/flipped copies and averages them; smoother but slower
 - **easiermode post**: runs the optional stages (validate, denoise, segment) on tomograms that already exist
 - **MissAlignment pretrained vs train**: pretrained uses the 8 easymode models as they are (minutes per tilt series); train fits new models to this dataset first (about 2 days)
+- **Tilt axis**: the direction, in the image, of the axis the stage tilts around. Set by the microscope, magnification and camera (not by the acquisition scheme, e.g. PACEtomo). `easiermode run --tilt-axis measure` measures it with AreTomo3
 - **180-degree axis flip**: AreTomo3 sometimes reports the tilt axis as tilt_axis+180 for some tilt series; those tomograms come out mirrored. `easiermode axis` finds and rotates them back
 - **easiermode sbatch**: writes a Slurm job script for `recon` or `post`; you submit it with `sbatch <file>` on the HPC submit node
 - **job chain (`--chain N`)**: N Slurm jobs in a row; each later job starts only if the one before did not finish (Slurm `--dependency=afternotok`) and continues the run

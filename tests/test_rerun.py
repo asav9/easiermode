@@ -145,3 +145,39 @@ def test_unfinished_denoise_after_a_finished_recon_runs_post(tmp_path):
     progress.record(w, 'START', 'post')
     progress.record(w, 'STOP', 'post', 'code=130')
     assert progress.rerun_plan(copy.deepcopy(c))['action'] == 'post'
+
+
+def test_tilt_axis_change_keeps_motion_correction(tmp_path):
+    _finished(tmp_path, _cfg(tmp_path))
+    p = progress.rerun_plan(_cfg(tmp_path, acquisition__tilt_axis=-95.0))
+    assert (p['steps'], p['force_align']) == ('01111111', True)
+    p = progress.rerun_plan(_cfg(tmp_path, recon__aretomo_axis='refine'))
+    assert p['steps'] == '01111111'
+
+
+def test_new_aretomo_axis_setting_is_no_change_for_old_projects(tmp_path):
+    _finished(tmp_path, _cfg(tmp_path))                     # snapshot without recon.aretomo_axis
+    assert progress.rerun_plan(_cfg(tmp_path, recon__aretomo_axis='fixed'))['action'] == 'nothing'
+
+
+def test_axis_consensus_ignores_the_180_direction():
+    from easiermode.axis import axis_consensus, fold180, pick_spread
+    assert round(fold180(95.8), 1) == -84.2 and round(fold180(-84.2), 1) == -84.2
+    r = axis_consensus({'a': -84.1, 'b': 95.9, 'c': -84.3, 'd': -84.2, 'e': 10.0})
+    assert (r['value'], r['agree'], r['n'], r['same_dir']) == (-84.2, 4, 5, 3)
+    r = axis_consensus({'a': 89.5, 'b': -89.6, 'c': 89.8})             # around +-90: no jump
+    assert r['agree'] == 3 and abs(abs(r['value']) - 89.7) < 0.3
+    picked = pick_spread(list('abcdefghij'), 3)
+    assert len(picked) == 3 and picked[0] == 'a' and picked[-1] == 'j'
+
+
+def test_measured_snapshot_then_measured_axis_runs_steps_2_to_8(tmp_path):
+    import json
+    c = _cfg(tmp_path, acquisition__tilt_axis=84.3)
+    _finished(tmp_path, c)
+    p = os.path.join(str(tmp_path), progress.SNAPSHOT)
+    snap = json.load(open(p))
+    snap['full']['acquisition.tilt_axis'] = 'measure'
+    json.dump(snap, open(p, 'w'))
+    for axis in (84.3, -95.6):              # also when the measured value equals the temporary one
+        assert progress.rerun_plan(_cfg(tmp_path, acquisition__tilt_axis=axis))['steps'] == '01111111'

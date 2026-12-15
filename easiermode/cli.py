@@ -33,6 +33,15 @@ def cmd_setup(args):
                      models=args.models, apply=args.apply, replace=args.replace, partition=args.partition)
 
 
+def _axis_arg(text):
+    if str(text).strip().lower() == 'measure':
+        return 'measure'
+    try:
+        return float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError('give the tilt axis in degrees, or measure')
+
+
 def _init_kwargs(args):
     return dict(src=args.src, work=args.work, name=args.name, raw_root=args.raw_root,
                 site=args.site, missalignment=args.missalignment,
@@ -116,8 +125,18 @@ def _add_post_switches(s):
 
 
 def cmd_axis(args):
-    from .axis import run_axis
-    return run_axis(_load(args), apply=args.apply, tol=args.tol, show=args.show)
+    from .axis import measure_axis, run_axis
+    cfg = _load(args)
+    if args.measure:
+        from .common import Log
+        log = Log()
+        log.header('axis --measure', 'APPLY' if args.apply else 'DRY-RUN', config=cfg.get('_path', '?'))
+        rc, res = measure_axis(cfg, apply=args.apply, n=args.n, say=log)
+        if res:
+            log('RESULT: measured tilt axis %.1f. To use it: easiermode init ... --tilt-axis %.1f --apply (or the '
+                'same easiermode run command with --tilt-axis %.1f)' % (res['value'], res['value'], res['value']))
+        return rc
+    return run_axis(cfg, apply=args.apply, tol=args.tol, show=args.show)
 
 
 def cmd_sbatch(args):
@@ -261,9 +280,10 @@ def build_parser():
                    help='optional: folder for segmentations (default: <work>/segmented/; a bare name is put in <work>)')
     s.add_argument('--site', choices=list(cfgmod.SITE_NAMES), default=None,
                    help='workstation or hpc (default: site of easiermode setup)')
-    s.add_argument('--tilt-axis', type=float, default=None,
-                   help='tilt axis in degrees (default %s, Krios K3); only for data from another microscope'
-                        % cfgmod.DEFAULT_TILT_AXIS)
+    s.add_argument('--tilt-axis', type=_axis_arg, default=None,
+                   help='tilt axis in degrees (default %s, Krios K3); needed for data from another microscope. '
+                        '"measure": do motion/CTF and the tilt stacks, let AreTomo3 measure the axis on a few tilt '
+                        'series, print it and stop' % cfgmod.DEFAULT_TILT_AXIS)
     s.add_argument('--thickness', type=float, default=None,
                    help='tomogram thickness in A (default %s = 300 nm); e.g. 2000 for a thin lamella, '
                         '5000 for a thick sample' % cfgmod.DEFAULT_THICKNESS)
@@ -345,8 +365,13 @@ def build_parser():
     s.add_argument('--tol', type=float, default=2.0, help='degrees from tilt_axis (or +180) still counted as '
                                                          'that group (default: %(default)s)')
     s.add_argument('--show', type=int, default=40, help='rows printed')
+    s.add_argument('--measure', action='store_true',
+                   help='measure an unknown tilt axis: AreTomo3 searches it in the full range on a few tilt series '
+                        '(GPU, about 1 min each; needs the tilt stacks, recon steps 1-3), in <work>/axis_measure/')
+    s.add_argument('--n', type=int, default=5, help='with --measure: number of tilt series (default %(default)s)')
     s.add_argument('--apply', action='store_true',
-                   help='rotate the flipped TS back (backup first) and write validation/axis_check.csv')
+                   help='rotate the flipped TS back (backup first) and write validation/axis_check.csv; '
+                        'with --measure: run the measurement')
     s.set_defaults(func=cmd_axis)
 
     s = sub.add_parser('sbatch', help='write a Slurm job script for recon or post (HPC; never submits; '

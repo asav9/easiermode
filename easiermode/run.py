@@ -66,6 +66,39 @@ def _recon_again(cfg):
                      allow_failed='auto')
 
 
+def _measure(cfg, cfg_path):
+    """run --tilt-axis measure: steps 1-3 (motion/CTF, import, stacks; skipped when the stacks are there), then
+    AreTomo3 measures the axis on a few tilt series. The snapshot says tilt_axis 'measure', so the next run with
+    the measured --tilt-axis does steps 2-8 (the motion correction is kept)."""
+    from . import progress
+    from .axis import measure_axis
+    from .recon import _stack_dirs, run_recon
+    work = os.path.abspath(os.path.expanduser(cfg['project']['work']))
+    _banner(6, 'tilt stacks for measuring the tilt axis (recon steps 1-3)')
+    tdir = os.path.join(work, 'warp_tiltseries', 'tiltstack')
+    if _stack_dirs(work) and all(os.path.isfile(os.path.join(tdir, t, t + '.st')) for t in _stack_dirs(work)):
+        print('tilt stacks are there: steps 1-3 skipped')
+    else:
+        rc = run_recon(cfg, apply=True, steps='11100000', denoise=False, segment=False, allow_failed='auto')
+        if rc:
+            return _stop('recon steps 1-3', rc)
+    _banner(7, 'measure the tilt axis (AreTomo3, full search)')
+    rc, res = measure_axis(cfg, apply=True, say=print)
+    if rc or not res:
+        return _stop('measure', rc or 1)
+    progress.write_snapshot(work, cfg, ('full', 'ma', 'tomo'))
+    snap = progress.read_snapshot(work)
+    snap['full']['acquisition.tilt_axis'] = 'measure'
+    import json
+    with open(os.path.join(work, progress.SNAPSHOT), 'w') as fh:
+        json.dump(snap, fh, indent=1, sort_keys=True)
+    print('')
+    print('RESULT: measured tilt axis %.1f degrees. Check it (ask your facility if you can), then run the same '
+          'easiermode run command again with --tilt-axis %.1f instead of --tilt-axis measure. It keeps the motion '
+          'correction and does the rest.' % (res['value'], res['value']))
+    return 0
+
+
 def run_all(init_args, apply=False, chain=3, tools_root=None):
     """init_args: keyword arguments of run_init (src, work, apix, dose, ...)."""
     from . import config as cfgmod
@@ -73,6 +106,14 @@ def run_all(init_args, apply=False, chain=3, tools_root=None):
 
     work = os.path.abspath(os.path.expanduser(init_args['work']))
     cfg_path = os.path.join(work, cfgmod.CONFIG_NAME)
+    measure = init_args.get('tilt_axis') == 'measure'
+    if measure:
+        from .init import mdoc_axes
+        import statistics
+        axes = mdoc_axes(init_args['src'])
+        init_args = dict(init_args, tilt_axis=round(statistics.median(axes), 1) if axes else cfgmod.DEFAULT_TILT_AXIS)
+        print('--tilt-axis measure: %s is used only for now (from the mdocs); AreTomo3 measures the real one after '
+              'the tilt stacks are made.' % init_args['tilt_axis'])
 
     from .settings import default_tools_root, run_setup, settings_path
     how = 'tools folder from --tools-root'
@@ -148,6 +189,11 @@ def run_all(init_args, apply=False, chain=3, tools_root=None):
         return _stop('wrapper', rc)
 
     from .slurm import hpc_guard
+    if measure:
+        if hpc_guard(cfg, 'recon'):
+            print('ERROR: --tilt-axis measure needs a GPU: run this same command in an interactive GPU session.')
+            return _stop('measure', 1)
+        return _measure(cfg, cfg_path)
     if hpc_guard(cfg, 'recon'):
         from .slurm import run_sbatch
         _banner(6, 'recon (HPC submit node: batch job chain)')

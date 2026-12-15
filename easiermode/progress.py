@@ -259,6 +259,10 @@ def run_resume(cfg, apply=False, force=False, show=12):
 #   tomo : thickness, tomogram pixel -> step 8 only (WarpTools takes the size at reconstruction)
 #   post : denoise / segment -> easiermode post (denoise goes to a new <out>_2 folder, see post.fresh_output)
 _NOT_FULL = {('acquisition', 'thickness'), ('recon', 'tomo_apix')}
+# settings added later: a snapshot written before them counts as having the default
+_LATER_DEFAULTS = {'recon.aretomo_axis': 'fixed'}
+# 'full' values that do not change the motion correction (step 1): changing only these redoes steps 2-8
+_FROM_IMPORT = {'acquisition.tilt_axis', 'recon.aretomo_axis'}
 
 
 def snapshot_values(cfg):
@@ -344,7 +348,16 @@ def rerun_plan(cfg):
                 'reason': 'everything is done (no record of the settings it used, %s: made before this feature; '
                           'to redo a part, use easiermode recon --steps)' % SNAPSHOT}
     new = _jsonable(snapshot_values(cfg))
+    for snap in (old, new):
+        full = snap.setdefault('full', {})
+        for k, v in _LATER_DEFAULTS.items():
+            if full.get(k) is None:
+                full[k] = v
     ch = {g: _changes(old.get(g) or {}, new[g]) for g in ('full', 'ma', 'tomo', 'post')}
+    if ch['full'] and set(ch['full']) <= _FROM_IMPORT:
+        return {'action': 'recon', 'steps': '01111111', 'force_align': True,
+                'reason': 'changed since the last run: %s -> steps 2-8 again with a new alignment (the motion '
+                          'correction is kept)' % ', '.join(ch['full'])}
     if ch['full']:
         return {'action': 'recon', 'steps': '11111111', 'force_align': True,
                 'reason': 'changed since the last run: %s -> everything again (finished movies are redone too)'

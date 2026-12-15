@@ -127,3 +127,12 @@ def test_few_failed_reads_the_progress_counter_of_ts_import_alignments():
     assert few_failed('5/110, 3 failed, 00:08 remaining') is None      # did not reach the end
     assert few_failed('110/110, 60 failed, 00:00 remaining') is None   # too many failed
     assert few_failed('Finished: 3975 processed, 2 failed') == (3975, 2)
+
+
+def test_aretomo_axis_modes():
+    from easiermode import recon, wrapper
+    s = {'aretomo': '/x/AreTomo3', 'tilt_cor': 1, 'atbin': 4, 'axis': -84.2}
+    assert recon.aretomo_command(dict(s, axis_mode='fixed'), 'd', 0).endswith('-TiltAxis -84.2 -1 -DarkTol 0.01')
+    assert recon.aretomo_command(dict(s, axis_mode='refine'), 'd', 0).endswith('-TiltAxis -84.2 -DarkTol 0.01')
+    assert '-TiltAxis' not in recon.aretomo_command(dict(s, axis_mode='search'), 'd', 0)
+    assert recon.aretomo_command(s, 'd', 0, mode='search').endswith('-Gpu 0 -DarkTol 0.01')

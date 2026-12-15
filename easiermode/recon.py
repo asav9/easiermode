@@ -51,7 +51,9 @@ RECON_DEFAULTS = {
     'c_grid': '2x2x1',
     'defocus_max': 8,
     'fix_axis180': True,    # rotate TS whose AreTomo axis is tilt_axis+180 back, between step 4 and 5 (easiermode axis)
+    'aretomo_axis': 'fixed',  # AreTomo3 tilt axis: fixed (-TiltAxis <axis> -1), refine (-TiltAxis <axis>), search (none)
 }
+AXIS_MODES = ('fixed', 'refine', 'search')
 
 
 # ---------------------------------------------------------------------------------------------------
@@ -94,6 +96,9 @@ def recon_settings(cfg):
         'image_size': rec.get('image_size'),
         'fix_axis180': str(rec['fix_axis180']).strip().lower() in ('true', 'yes', 'on', '1'),   # "XxY" in unbinned pixels; None = read from a movie
     }
+    s['axis_mode'] = str(rec['aretomo_axis']).strip().lower()
+    if s['axis_mode'] not in AXIS_MODES:
+        raise ValueError('recon.aretomo_axis must be fixed, refine or search (not %s)' % rec['aretomo_axis'])
     s['proc_apix'] = round(s['apix'] * 2 ** s['bin'], 4)
     return s
 
@@ -142,12 +147,27 @@ def warp_commands(s, ext='.tif'):
     return c
 
 
-def aretomo_command(s, ts_dir, gpu):
-    """AreTomo3 for one tilt-series folder (relative to the work folder), as easymode, plus the fixed axis
-    (-TiltAxis <axis> -1 = do not refine the axis) and -DarkTol 0.01 (keep dark tilts)."""
+def tilt_axis_flag(s, mode=None):
+    """AreTomo3 -TiltAxis for recon.aretomo_axis: fixed '-TiltAxis <axis> -1' (not refined), refine
+    '-TiltAxis <axis>' (refined in a small range), search '' (AreTomo3 searches the full range)."""
+    mode = mode or s.get('axis_mode', 'fixed')
+    if mode == 'search':
+        return ''
+    return ' -TiltAxis %s%s' % (_num(s['axis']), ' -1' if mode == 'fixed' else '')
+
+
+def describe_axis(s):
+    return {'fixed': 'fixed, AreTomo%s' % tilt_axis_flag(s),
+            'refine': 'refined by AreTomo3 around it,%s' % tilt_axis_flag(s),
+            'search': 'searched by AreTomo3 in the full range, no -TiltAxis'}[s.get('axis_mode', 'fixed')]
+
+
+def aretomo_command(s, ts_dir, gpu, mode=None):
+    """AreTomo3 for one tilt-series folder (relative to the work folder), as easymode, plus the tilt axis
+    (recon.aretomo_axis, see tilt_axis_flag) and -DarkTol 0.01 (keep dark tilts)."""
     return ('%s -InPrefix %s/ -InSuffix .st -OutDir %s/ -CorrCTF 0 -TiltCor %d -Cmd 1 -Serial 1 -VolZ 0 '
-            '-AtBin %d -AlignZ 0 -SplitSum 0 -OutImod 1 -Gpu %s -TiltAxis %s -1 -DarkTol 0.01'
-            % (shlex.quote(s['aretomo']), ts_dir, ts_dir, s['tilt_cor'], s['atbin'], gpu, _num(s['axis'])))
+            '-AtBin %d -AlignZ 0 -SplitSum 0 -OutImod 1 -Gpu %s%s -DarkTol 0.01'
+            % (shlex.quote(s['aretomo']), ts_dir, ts_dir, s['tilt_cor'], s['atbin'], gpu, tilt_axis_flag(s, mode)))
 
 
 def parse_steps(text):
@@ -761,8 +781,8 @@ def run_recon(cfg, apply=False, steps='11111111', force_align=False, allow_faile
         FRAMES_DIR, ext, s['image_size'][0], s['image_size'][1], s['frames'], n_ts))
     log('    pixel         : %s A raw -> %s A processing (--bin %d) -> tomograms %s A' % (
         _num(s['apix']), _num(s['proc_apix']), s['bin'], _num(s['tomo_apix'])))
-    log('    dose per tilt : %s e/A^2     tilt axis: %s (fixed, AreTomo -TiltAxis %s -1)' % (
-        _num(s['dose']), _num(s['axis']), _num(s['axis'])))
+    log('    dose per tilt : %s e/A^2     tilt axis: %s (%s; recon.aretomo_axis)' % (
+        _num(s['dose']), _num(s['axis']), describe_axis(s)))
     log('    gain          : %s %s' % (s['gain'], ' '.join(s['gain_flags']) or '(no flip/transpose)'))
     log('    GPUs          : %s     free disk in work folder: %.1f TB' % (gpus, free_tb))
     log('    envs          : WarpTools from %s; AreTomo3 %s' % (warp_env, s['aretomo']))
@@ -772,6 +792,9 @@ def run_recon(cfg, apply=False, steps='11111111', force_align=False, allow_faile
         import json
         from .wrapper import JSON_NAME, easymode_json
         ej = easymode_json(s)
+        if s['axis_mode'] == 'search':
+            problems.append('recon.aretomo_axis: search works only with the easiermode engine (easymode always '
+                            'gives AreTomo3 a tilt axis); use refine, or the default engine')
         log('Command (run in %s, envs %s + %s):' % (work, envs.get('easymode'), envs.get('warp')))
         log('    ' + easymode_command(s, ext, steps, force_align))
         if s['fix_axis180'] and 4 in todo and any(i > 4 for i in todo):
