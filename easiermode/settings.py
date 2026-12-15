@@ -201,6 +201,12 @@ def run_setup(site=None, tools_root=None, envs=None, models=None, apply=False, r
     elif not em_cmds:
         log('    already use the AreTomo3 of this install')
     else:
+        old_are = str((read_easymode_settings() or {}).get('ARETOMO3_PATH') or '').strip()
+        # only a real, existing AreTomo3 counts (easymode's own default points to a path that does not exist here)
+        if old_are and os.path.exists(os.path.expanduser(old_are)) and any('--aretomo3-path' in c for c in em_cmds):
+            log('    WARNING: your easymode settings use another AreTomo3 now (%s). easiermode is not meant for '
+                'people who use easymode on its own: after this, your own easymode runs use the AreTomo3 of '
+                'easiermode. If you use easymode on its own, stop here (do not add --apply).' % old_are)
         for c in em_cmds:
             log('    %s %s' % ('run:' if apply else 'would run:', ' '.join(c)))
     log('')

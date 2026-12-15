@@ -30,11 +30,13 @@ easiermode.yaml). The rules, from tested behaviour of the tools:
 """
 
 import datetime
+import json
 import os
 import signal
 import socket
 
 JOURNAL = 'easiermode_progress.log'
+SNAPSHOT = 'easiermode_lastrun.json'   # settings of the last finished recon / post, for easiermode run again
 ORDER = ['step1', 'step2', 'step3', 'step4', 'axis', 'step5', 'ma', 'step6', 'step7', 'step8', 'post']
 INTERRUPT_CODES = (130, 143)          # Ctrl+C, SIGTERM
 
@@ -248,3 +250,114 @@ def run_resume(cfg, apply=False, force=False, show=12):
         if rc:
             return rc
     return run_recon(cfg, apply=True, steps=p['steps'], engine=p['engine'])
+
+
+# ---- easiermode run again: what changed since the last finished run? ------------------------------------------
+# Each group: config values -> what has to run again when one of them changed (tested 2026-12-15):
+#   full : everything from step 1 (pixel size, dose, gain, tilt axis, WarpTools/AreTomo options)
+#   ma   : missalignment.mode -> steps 5-8 (step 5 re-imports the AreTomo3 alignment; MissAlignment starts fresh)
+#   tomo : thickness, tomogram pixel -> step 8 only (WarpTools takes the size at reconstruction)
+#   post : denoise / segment -> easiermode post (denoise goes to a new <out>_2 folder, see post.fresh_output)
+_NOT_FULL = {('acquisition', 'thickness'), ('recon', 'tomo_apix')}
+
+
+def snapshot_values(cfg):
+    acq, rec = dict(cfg.get('acquisition') or {}), dict(cfg.get('recon') or {})
+    full = {'acquisition.' + k: v for k, v in acq.items() if ('acquisition', k) not in _NOT_FULL}
+    full.update({'recon.' + k: v for k, v in rec.items() if ('recon', k) not in _NOT_FULL})
+    pick = lambda sec, keys: {k: (cfg.get(sec) or {}).get(k) for k in keys}
+    return {'full': full,
+            'ma': {'mode': str((cfg.get('missalignment') or {}).get('mode', 'off'))},
+            'tomo': {'thickness': acq.get('thickness'), 'tomo_apix': rec.get('tomo_apix')},
+            'post': {'denoise': pick('denoise', ('enabled', 'method', 'tta')),
+                     'segment': pick('segment', ('enabled', 'features', 'input', 'tta'))}}
+
+
+def _jsonable(v):
+    return json.loads(json.dumps(v, default=str))
+
+
+def write_snapshot(work, cfg, groups=('full', 'ma', 'tomo', 'post')):
+    """After a finished recon (all groups; without 'post' when --denoise/--segment overrode the config) or a
+    finished post (groups=('post',))."""
+    path = os.path.join(work, SNAPSHOT)
+    snap = read_snapshot(work) or {}
+    new = snapshot_values(cfg)
+    snap.update({g: new[g] for g in groups})
+    snap['written'] = datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    with open(path, 'w') as fh:
+        json.dump(_jsonable(snap), fh, indent=1, sort_keys=True)
+
+
+def read_snapshot(work):
+    try:
+        with open(os.path.join(work, SNAPSHOT)) as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return None
+
+
+def _changes(old, new):
+    """Names of the values that differ between two snapshot groups."""
+    keys = sorted(set(old) | set(new))
+    out = []
+    for k in keys:
+        a, b = old.get(k), new.get(k)
+        if isinstance(a, dict) or isinstance(b, dict):
+            out += ['%s.%s' % (k, x) for x in _changes(a or {}, b or {})]
+        elif a != b:
+            out.append(k)
+    return out
+
+
+def rerun_plan(cfg):
+    """easiermode run on a project that has run before: what to do now. Returns dict: action (recon|axis+recon|
+    post|nothing), steps, force_align, reason."""
+    work = os.path.abspath(os.path.expanduser(cfg['project']['work']))
+    entries = read(work)
+    if not any(n == 'recon' for _, _, n, _ in entries):
+        return {'action': 'recon', 'steps': '11111111', 'force_align': False, 'reason': 'first reconstruction'}
+    old = read_snapshot(work)
+    as_run = cfg
+    if old is not None:      # judge 'unfinished' with the MissAlignment mode of the last run, not a new one
+        as_run = dict(cfg, missalignment=dict(cfg.get('missalignment') or {}, mode=(old.get('ma') or {}).get('mode',
+                                                                                                          'off')))
+    # Did the last recon finish (DONE)? Then the settings decide, not the journal: phases a short run adds after
+    # it (e.g. MissAlignment results copied in again before step 8) must not make earlier steps look unfinished.
+    rec = [(i, ev) for i, (_, ev, n, _) in enumerate(entries) if n == 'recon']
+    last_i, last_ev = rec[-1]
+    finished = last_ev == 'DONE'
+    if finished and old is not None:
+        posts = [ev for _, ev, n, _ in entries[last_i + 1:] if n == 'post']
+        if posts and posts[-1] != 'DONE':
+            return {'action': 'post', 'steps': None, 'force_align': False,
+                    'reason': 'the last denoise/segment run did not finish: denoise/segment again'}
+        p = {'action': 'nothing'}
+    else:
+        p = plan(as_run, entries, force=True)
+    if p['action'] not in ('nothing', 'none'):
+        p['force_align'] = False
+        p['reason'] = 'the last run did not finish: ' + p['reason']
+        return p
+    if old is None:
+        return {'action': 'nothing', 'steps': None, 'force_align': False,
+                'reason': 'everything is done (no record of the settings it used, %s: made before this feature; '
+                          'to redo a part, use easiermode recon --steps)' % SNAPSHOT}
+    new = _jsonable(snapshot_values(cfg))
+    ch = {g: _changes(old.get(g) or {}, new[g]) for g in ('full', 'ma', 'tomo', 'post')}
+    if ch['full']:
+        return {'action': 'recon', 'steps': '11111111', 'force_align': True,
+                'reason': 'changed since the last run: %s -> everything again (finished movies are redone too)'
+                          % ', '.join(ch['full'])}
+    if ch['ma']:
+        return {'action': 'recon', 'steps': '00001111', 'force_align': False,
+                'reason': 'MissAlignment changed (%s -> %s) -> steps 5-8 again (import, MissAlignment, CTF, '
+                          'handedness, tomograms), then denoise/segment' % (old['ma'].get('mode'), new['ma']['mode'])}
+    if ch['tomo']:
+        return {'action': 'recon', 'steps': '00000001', 'force_align': False,
+                'reason': 'changed: %s -> step 8 (tomograms) again, then denoise/segment' % ', '.join(ch['tomo'])}
+    if ch['post']:
+        return {'action': 'post', 'steps': None, 'force_align': False,
+                'reason': 'changed: %s -> denoise/segment again' % ', '.join(ch['post'])}
+    return {'action': 'nothing', 'steps': None, 'force_align': False,
+            'reason': 'everything is done and no setting changed since the last run'}

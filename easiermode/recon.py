@@ -414,6 +414,7 @@ def no_aln(work):
 
 
 LEFT_OUT_DIR = 'tomostar_left_out'
+AUTO_FAILED_MAX = 0.1   # easiermode run: leave out at most this share of failed tilt series by itself
 
 
 def leave_out_unaligned(work, say):
@@ -438,7 +439,9 @@ def check_outputs(work, steps, ext, skip_ts=()):
     easymode and WarpTools can end with exit code 0 and no error message without having done anything (a wrong
     path, a crash before the first item), so the files are the proof."""
     on = lambda i: len(steps) >= i and steps[i - 1] == '1'
-    ts = [t for t in ts_names(work) if t not in skip_ts]
+    left = set(n[:-9] for n in os.listdir(os.path.join(work, LEFT_OUT_DIR))) \
+        if os.path.isdir(os.path.join(work, LEFT_OUT_DIR)) else set()
+    ts = [t for t in ts_names(work) if t not in skip_ts and t not in left]
     probs = []
     if not ts:
         return ['no tilt series (*.mdoc) in %s' % os.path.join(work, MDOC_DIR)]
@@ -913,6 +916,9 @@ def run_recon(cfg, apply=False, steps='11111111', force_align=False, allow_faile
             pass
     if rc == 0:
         rc = progress.phase(work, 'post', lambda: post.run_stages(cfg, pp, log_path))
+    if rc == 0:
+        progress.write_snapshot(work, cfg, ('full', 'ma', 'tomo') if (denoise, segment) != (None, None)
+                                else ('full', 'ma', 'tomo', 'post'))
     _record_end(work, rc)
     return rc
 
@@ -993,7 +999,18 @@ def _one_step(s, c, i, runner, gpus, force_align, allow_failed):
             report_axes(s, runner)
             if failed:
                 runner.say('ERROR: AreTomo failed for %d TS: %s' % (len(failed), ', '.join(failed)))
-                if not allow_failed:
+                n_all = max(len(_stack_dirs(work)), n_ok + len(failed))   # n_ok counts only TS aligned now
+                if allow_failed == 'auto':
+                    if len(failed) <= AUTO_FAILED_MAX * n_all:
+                        runner.say('WARNING: %d of %d tilt series could not be aligned and are LEFT OUT (at most '
+                                   '%d%% is left out by itself); the run goes on with the others.'
+                                   % (len(failed), n_all, AUTO_FAILED_MAX * 100))
+                    else:
+                        runner.say('Stopping: %d of %d tilt series failed, more than %d%%; that is a setup problem '
+                                   '(tilt axis, pixel size, gain?), not a few bad tilt series.'
+                                   % (len(failed), n_all, AUTO_FAILED_MAX * 100))
+                        return 1
+                elif not allow_failed:
                     runner.say('Stopping before import (failed TS could import OLD alignments). '
                                'Fix them, or re-run with --allow-failed to continue without them.')
                     return 1

@@ -39,6 +39,33 @@ def _stop(name, code):
     return code or 1
 
 
+def _recon_again(cfg):
+    """Reconstruction step of easiermode run: first time all steps; on a project that ran before only what is
+    unfinished or what the changed settings need (progress.rerun_plan). Tilt series AreTomo3 cannot align are left
+    out by themselves while they are at most 10 % (recon.AUTO_FAILED_MAX)."""
+    from .progress import phase, rerun_plan
+    from .recon import run_recon
+    rp = rerun_plan(cfg)
+    print('Reconstruction this time: %s' % rp['reason'])
+    if rp['action'] == 'nothing':
+        print('Nothing to run. (To redo a part anyway: easiermode recon --steps ..., or easiermode post.)')
+        return 0
+    if rp['action'] == 'post':
+        from .post import run_post
+        return run_post(cfg, apply=True)
+    if rp['action'] == 'axis+recon':
+        import datetime
+        from .axis import auto_fix
+        work = os.path.abspath(os.path.expanduser(cfg['project']['work']))
+        stamp = datetime.datetime.now().strftime('%Y%m%d_%H%M%S')
+        axis = float((cfg.get('acquisition') or {}).get('tilt_axis'))
+        rc = phase(work, 'axis', lambda: auto_fix(work, axis, 2.0, stamp, print) or 0)
+        if rc:
+            return rc
+    return run_recon(cfg, apply=True, steps=rp['steps'], force_align=rp.get('force_align', False),
+                     allow_failed='auto')
+
+
 def run_all(init_args, apply=False, chain=3, tools_root=None):
     """init_args: keyword arguments of run_init (src, work, apix, dose, ...)."""
     from . import config as cfgmod
@@ -69,6 +96,13 @@ def run_all(init_args, apply=False, chain=3, tools_root=None):
     if not apply:
         print('')
         print('Plan with --apply: %s.' % ', '.join(STEPS))
+        if os.path.isfile(cfg_path):
+            try:
+                from .progress import rerun_plan
+                rp = rerun_plan(cfgmod.load(cfg_path))
+                print('Reconstruction this time (project has run before): %s' % rp['reason'])
+            except Exception as e:          # the plan is only information here
+                print('(could not read the earlier runs: %s)' % e)
         print('On an HPC submit node the reconstruction is not run here: a batch job chain of %d jobs is written '
               'and the line to submit it is printed.' % chain)
         print('RESULT: dry-run. Nothing was written. Re-run the same command with --apply.')
@@ -133,8 +167,7 @@ def run_all(init_args, apply=False, chain=3, tools_root=None):
         return 0
 
     _banner(6, 'recon')
-    from .recon import run_recon
-    rc = run_recon(cfg, apply=True)
+    rc = _recon_again(cfg)
     if rc:
         return _stop('recon', rc)
     vdir = os.path.join(work, 'validation')

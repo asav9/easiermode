@@ -252,6 +252,13 @@ def run_stages(cfg, p, log_path):
         if p['denoise']['enabled']:
             runner.say('')
             runner.say('==== denoise (easymode env only, warp env removed from PATH) ====')
+            d = p['denoise']
+            if not d['overwrite']:      # choose again now: the reconstruction just before may have remade tomograms
+                out = fresh_output(work, d['asked_output'], p['raw_dir'], p['patterns'])
+                if out != d['output']:
+                    runner.say('output folder: %s/ (the tomograms were remade after the plan; %s/ holds older results)'
+                               % (out, d['output']))
+                    d['output'] = out
             code = 0
             for x in p['patterns']:
                 code = code or runner.run(denoise_command(p, gpus, x))[0]
@@ -308,6 +315,8 @@ def run_post(cfg, apply=False, denoise=None, segment=None, method=None, ts=None)
         rc = progress.phase(os.path.abspath(os.path.expanduser(work)), 'post', lambda: run_stages(cfg, p, log_path))
     except KeyboardInterrupt:
         rc = 130
+    if rc == 0 and denoise is None and segment is None and method is None and not ts:
+        progress.write_snapshot(os.path.abspath(os.path.expanduser(work)), cfg, groups=('post',))   # config values only
     msg = 'easiermode post finished with code %d after %.1f h. Log: %s' % (rc, (time.time() - t0) / 3600, log_path)
     print(msg)
     with open(log_path, 'a') as fh:

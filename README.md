@@ -1,84 +1,250 @@
 # easiermode
 
-Cryo-ET helper: raw tilt-series movies + mdocs -> clean working folder -> easymode (+ MissAlignment)
-reconstruction -> validation, denoise and segmentation. Agent rules: `CLAUDE.md`. Troubleshooting: `docs/TROUBLESHOOTING.md`.
+easiermode was made to make [easymode](#built-on) easier to use: from raw cryo-ET tilt-series movies to
+denoised tomograms with **one command**.
 
-easiermode is an independent helper that drives easymode; it is not part of easymode or made by its authors.
-
-Commands: `setup`, `init`, `link` (+ `--check`), `gain`, `wrapper`, `recon`, `resume`, `axis`, `validate`, `post`, `status`, `sbatch`.
-
-## Install (once per user)
-
-Your lab already has the tools installed: follow `QUICKSTART.md` (one page). Otherwise follow `USER_GUIDE.md`. Three ways: by hand; upload it to Claude chat, which asks what it needs and writes the
-exact commands for you to copy; or with Claude Code on your workstation ("Read USER_GUIDE.md, set up easiermode and
-run my first dataset"). If your HPC does not allow AI agents, use it by hand or with Claude chat there.
-
-## Use
-
-Every command that creates files only prints its plan unless `--apply` is given.
-
-```bash
-# 0. once per user (required; nothing lab-specific is built in): where your tools are
-easiermode setup --apply              # finds <repo>/tools; other place: --tools-root <folder>  -> ~/.easiermode/settings.yaml
-
-# The short way: one command does steps 1-5 below (init, link, link check, gain, wrapper, recon) and stops at
-# the first real problem. On an HPC submit node it prepares everything and writes the batch job chain instead.
-easiermode run --src <raw dataset folder> --work <work> --apix 0.925 --dose <e/A^2 per tilt> --apply
-
-# Step by step:
-# 1. project config + tool check (prints the config; --apply writes <work>/easiermode.yaml)
-easiermode init --src <raw dataset folder> --work <work> --apix 0.925 --dose <e/A^2 per tilt> --apply   # gain ref found automatically
-# optional: --missalignment off|pretrained|train   (default off = no MissAlignment)
-#           --denoise-out <folder> --segment-out <folder>   (default: inside <work>)
-#           --tilt-axis <deg> (default -84.2, tested on a Krios + K3; check yours)
-#   --src is the raw data of THIS project (any folder; links point only into it; work must be outside it)
-
-# 2. edit the values marked CHECK in <work>/easiermode.yaml
-
-# 3. link raw movies + clean mdocs (dry-run first, then --apply), then validate
-easiermode link --config <work>/easiermode.yaml
-easiermode link --config <work>/easiermode.yaml --apply
-easiermode link --config <work>/easiermode.yaml --check
-
-# 4. once per easymode env: patch warp_wrapper.py so easymode reads easiermode settings (backup first)
-easiermode wrapper --config <work>/easiermode.yaml --apply
-#    undo: easiermode wrapper --config ... --restore --apply
-
-# 5. everything in one command (GPU, hours); dry-run first. Runs, in order:
-#    steps 1-4 -> tilt-axis check (TS at tilt_axis+180 rotated back; recon.fix_axis180)
-#    -> step 5 -> MissAlignment (if missalignment.mode is not off) -> steps 6-8 (tomograms)
-#    -> validate -> denoise (if denoise.enabled) -> segment (if segment.enabled)
-easiermode recon --config <work>/easiermode.yaml
-easiermode recon --config <work>/easiermode.yaml --apply
-#    switches for one run (override easiermode.yaml): --denoise / --no-denoise, --segment / --no-segment
-#    --steps 00011111 = restart from AreTomo3;  --engine easiermode = same commands without easymode
-
-# 5b. only validate + denoise + segment on tomograms that already exist
-easiermode post --config <work>/easiermode.yaml --apply
-
-# 5c. tilt-axis check alone (light): report; --apply rotates 180-degree flips back (backup first),
-#     then re-import with: easiermode recon --config ... --steps 00001111 --apply
-easiermode axis --config <work>/easiermode.yaml
-
-# 5d. on the HPC (site: hpc): recon/post refuse to run outside Slurm; write job scripts, then submit them
-easiermode sbatch recon --config <work>/easiermode.yaml --chain 2 --apply   # job 1 + a resume job if job 1 is cut
-bash <work>/slurm/easiermode_chain_<time>.sh                     # submits the chain; resources: slurm: section
-
-# 5e. a run stopped (time limit, node failure, Ctrl+C)? Each stage is logged in <work>/easiermode_progress.log
-easiermode resume --config <work>/easiermode.yaml                # says where it stopped and what it will run
-easiermode resume --config <work>/easiermode.yaml --apply        # continues there (HPC: easiermode sbatch resume)
-#     first time on the cluster: check which GPUs a job gets (tiny job, 1 min)
-sbatch scripts/hpc_gpu_probe.sbatch; sbatch --gres=gpu:1 scripts/hpc_gpu_probe.sbatch
-#     once per install (your lab's shared install or your own): WarpTools, easymode, AreTomo3, MissAlignment; dry-run, then --apply
-bash scripts/install_tools.sh [--apply]                       # -> <repo>/tools (other place: --root <folder>)
-
-# 6. progress of all stages (add --tools to check envs, AreTomo3, easymode settings, GPUs)
-easiermode status --config <work>/easiermode.yaml --tools
+```
+raw movies + .mdoc  ->  clean working folder  ->  motion/CTF, AreTomo3 alignment  ->  (MissAlignment)
+                    ->  tomograms  ->  validation report  ->  (denoise)  ->  (segmentation)
 ```
 
-`easiermode init` refuses to run without `~/.easiermode/settings.yaml` (written by `easiermode setup`; tools only, the raw
-data folder is given per project). The project config
-copies those values, so the later commands only need `<work>/easiermode.yaml`.
+easiermode drives [easymode](#built-on), WarpTools, AreTomo3 and MissAlignment for you: it links your raw data
+(never changing it), writes the settings, runs every step, checks every result, and tells you in plain words
+what went wrong and what to do. It is an independent helper; it is not part of easymode or made by its authors.
+
+- Every command that writes files only **shows its plan** unless you add `--apply`.
+- Your raw data is only read, never changed or moved.
+- Stopped runs continue where they stopped; finished work is not redone.
+
+## Start here: let an AI assistant guide you (recommended)
+
+easiermode is made to be used together with an AI assistant (an LLM such as Claude). The assistant must
+**read the guide first**, then it asks you what it needs and gives or runs the exact commands. You do not need
+to know the terminal well.
+
+**With Claude Code** (it runs the commands on your workstation): clone easiermode (Step 1 below), open Claude
+Code in that folder and paste:
+
+> Read USER_GUIDE.md first and follow it. Then set up easiermode and run my first dataset. Ask me what you need.
+
+**With Claude chat or another chat assistant** (you run the commands yourself, also on an HPC where AI agents
+are not allowed): upload `USER_GUIDE.md` (from this repository) and paste:
+
+> Read this guide first and follow it. Ask me what you need, then give me the exact commands to copy, in as
+> few blocks as possible. I will paste the output back.
+
+Already set up and something went wrong? Give the assistant `docs/TROUBLESHOOTING.md` too, with the output of
+`easiermode status` and the last 30 lines of the newest log.
+
+Prefer to do it by hand? Follow the steps below.
+
+## What you need
+
+- Linux with an NVIDIA GPU: a workstation, or an HPC cluster with Slurm.
+- `conda` (Miniforge or Miniconda). Check: `conda --version` prints a version.
+- About 40 GB free for easiermode and its tools, and about 11 GB per tilt series for the results.
+- Raw data from SerialEM: one `.mdoc` per tilt series and its movies (`.tif`, `.eer` or `.mrc`), plus the gain
+  reference if your camera needs one (found automatically).
+- **Not for people who already use easymode on their own** (in the same user account). easymode keeps its
+  settings in `~/easymode/settings.txt`, and easiermode sets the AreTomo3 there to its own; your own easymode
+  runs would then use a different AreTomo3 without telling you. Use easymode directly instead, or easiermode
+  from another user account.
+
+## Step by step
+
+In the commands below, replace every `<...>` with a real path. `<easiermode>` is the folder you clone into.
+
+### Step 1. Get easiermode (once)
+
+Your lab already has an easiermode folder with its tools installed? Use that one and go to Step 2.
+
+```bash
+git clone https://github.com/barca2625EM/easiermode.git <easiermode>
+```
+
+### Step 2. Make your conda environment (once per person, about 3 min)
+
+```bash
+conda env create -f <easiermode>/environment.yml -y
+conda activate easiermode
+pip install -e <easiermode>
+easiermode --version
+```
+
+Expect `easiermode 0.1.0` (or newer) and the folder you cloned into.
+
+### Step 3. Install the tools (once per install, 30-60 min, about 35 GB)
+
+Skip this if your lab's easiermode folder already has a `tools/` folder. Otherwise, on a machine with a GPU:
+
+```bash
+bash <easiermode>/scripts/install_tools.sh            # shows the plan, installs nothing
+bash <easiermode>/scripts/install_tools.sh --apply    # installs WarpTools, easymode, AreTomo3, MissAlignment
+```
+
+The tools go into `<easiermode>/tools`. Details and other places: `USER_GUIDE.md` section 3c.
+
+### Step 4. Try it on two tilt series first (recommended, about 15 min)
+
+Write the names of two tilt series into a text file (one per line, e.g. `TS_1` and `TS_2`), then:
+
+```bash
+easiermode run --src <raw data folder> --work <new working folder> --apix <A per pixel> --dose <e/A^2 per tilt> --keep <file> --apply
+```
+
+- `--src`: the folder with the `.mdoc` files and movies (only read).
+- `--work`: a NEW, empty folder in your own space.
+- `--apix`: pixel size of the movie frames (Krios K3 super-resolution: `0.925`).
+- `--dose`: exposure of ONE tilt image (not per frame, not the total), e.g. `3.7`.
+
+The first run also sets up your personal settings (`~/.easiermode/settings.yaml`) by itself.
+It ends with `RESULT: easiermode run finished`. Open the tomograms (Step 6) and check that they look right.
+
+### Step 5. Run the whole dataset
+
+The same command in a new working folder, without `--keep`, and with the options you want:
+
+```bash
+easiermode run --src <raw data folder> --work <working folder> --apix 0.925 --dose 3.7 --denoise iso --apply
+```
+
+| Option | Default | What it does |
+|---|---|---|
+| `--thickness <A>` | 3000 | tomogram thickness (e.g. 2000 for a thin lamella, 5000 for a thick sample) |
+| `--denoise iso` | off | denoise after the reconstruction (`iso` recommended; also `ddw`, `n2n`) |
+| `--missalignment pretrained` | off | better tilt-series alignment with MissAlignment (+ about 3 min per tilt series) |
+| `--segment membrane,ribosome` | off | segment these easymode features after the reconstruction |
+| `--tilt-axis <deg>` | -84.2 | only for data from another microscope or camera |
+| `--gain <file>` | found automatically | the gain reference, if the automatic choice is wrong |
+
+Time: about 4 min per tilt series per GPU for the reconstruction, plus about 3 min each for MissAlignment and
+denoising. All GPUs of the machine are used.
+
+Tilt series that cannot be used are left out by themselves, with a WARNING that names them: aborted
+acquisitions with fewer than 10 tilts (at linking), and tilt series AreTomo3 cannot align (at most 10 % of
+them; more than that stops the run, because it points to a wrong setting).
+
+### Step 6. Look at the results
+
+```bash
+easiermode status --config <working folder>/easiermode.yaml
+```
+
+| Folder in `<working folder>` | What is in it |
+|---|---|
+| `warp_tiltseries/reconstruction/` | the tomograms (`<tilt series>_10.00Apx.mrc`) |
+| `denoised_iso/` | denoised tomograms (with `--denoise iso`) |
+| `segmented/` | segmentations (with `--segment`) |
+| `validation/report.html` | a report per tilt series; `validation/pass_list.txt` lists the ones that passed every check |
+| `easiermode_recon_<time>.log` | the full log of each run |
+
+### Step 7. Change something and run again
+
+Run the same `easiermode run` command again with the option changed. easiermode compares with the last finished
+run and redoes only what the change needs:
+
+| You changed | What runs again |
+|---|---|
+| nothing | nothing (`Nothing to run`) |
+| a run that stopped (time limit, error, closed terminal) | it continues where it stopped |
+| `--missalignment` | import, MissAlignment, CTF, tomograms, then denoise |
+| `--thickness` | the tomograms, then denoise |
+| `--denoise`, `--segment` | only denoise / segmentation |
+| `--apix`, `--dose`, `--gain`, `--tilt-axis` | everything |
+
+Earlier denoised tomograms are kept: when the tomograms were remade, the new ones go to `denoised_iso_2/`,
+then `_3`, ..., so you can compare. Without `--apply`, `run` only says what it would redo.
+
+## On an HPC cluster
+
+- **Interactive GPU session** (simplest): open a session on a GPU node, `conda activate easiermode`, and run the
+  same `easiermode run ... --apply` as above. If the session ends before the run does, open a new one and run the
+  same command again: it continues.
+- **Batch jobs** (you can log out): once, tell easiermode your GPU partition with
+  `easiermode setup --partition <partition> --apply`. Then run `easiermode run ... --apply` on the login node: it
+  does the light steps, writes a chain of Slurm jobs and prints the one line to submit them. easiermode never
+  submits jobs by itself. Follow with `easiermode status` (please run `squeue` at most once a minute).
+
+Details: `QUICKSTART.md` (one page) and `USER_GUIDE.md` (everything). With an AI assistant: give it
+`USER_GUIDE.md`; it asks what it needs and writes the exact commands for you.
+
+## If something goes wrong
+
+1. `easiermode status --config <working folder>/easiermode.yaml` says how far it got.
+2. The last lines of the newest `easiermode_recon_*.log` say why it stopped and what to do.
+3. `docs/TROUBLESHOOTING.md` lists known problems and their fixes.
+
+Asking someone for help? Send them the output of `easiermode status` and the last 30 lines of that log.
+
+## Cleaning up (free disk space)
+
+A finished project uses about 11 GB per tilt series. Your raw data is never part of it (only links). Measured
+per tilt series of about 35 tilts, 300 nm thick:
+
+| Where in `<working folder>` | Size | Delete? |
+|---|---|---|
+| `warp_frameseries/` | ~5.5 GB | **Keep.** Motion-corrected tilts; every later step reads them and remaking them takes hours. |
+| `warp_tiltseries/reconstruction/*.mrc` | ~0.5 GB | **Keep.** Your tomograms. |
+| `warp_tiltseries/*.xml`, `easiermode.yaml`, the logs, `mdoc_clean/`, `raw_frames/`, `tomostar/` | small | **Keep.** The record of how everything was made (`raw_frames/` holds only links). |
+| `warp_tiltseries/tiltstack/<TS>/<TS>.st` and `<TS>_Vol.mrc` | ~4 GB | When the tomograms are final. Keep the `.aln` file and the `_Imod/` folder next to them. Only a run that aligns again (`--apix`, `--dose`, `--gain`, `--tilt-axis` changed) needs them, and then remakes them by itself (about 20 s per tilt series). |
+| `warp_tiltseries/reconstruction/even/` and `odd/` | ~1 GB | Half tomograms, needed only for `--denoise n2n` or `ddw`. With `iso`, once denoising is done. |
+| `missalignment_old_<time>/`, `warp_tiltseries/xml_before_missalignment_<time>/` | small to medium | Backups that easiermode made before a newer run; delete when you are happy with the new results. |
+| `denoised_iso_2/`, `_3/`, ... | ~1 GB | Earlier denoised versions you kept for comparison; delete the ones you do not need. |
+
+Check the size first, then delete (example for the stacks; `<working folder>` as in the steps above):
+
+```bash
+du -ch <working folder>/warp_tiltseries/tiltstack/*/*.st <working folder>/warp_tiltseries/tiltstack/*/*_Vol.mrc | tail -1
+rm <working folder>/warp_tiltseries/tiltstack/*/*.st <working folder>/warp_tiltseries/tiltstack/*/*_Vol.mrc
+```
+
+Deleting is final. Never delete inside your raw data folder, and never delete `warp_frameseries/`.
+
+## Updating
+
+```bash
+git -C <easiermode> pull
+```
+
+Your tools, settings and projects stay as they are; nothing to reinstall. (A lab's shared folder is updated by
+the person who installed it.)
+
+## Removing easiermode
+
+Your projects (working folders) and raw data are separate and stay; delete a project folder by hand when you no
+longer need it. To remove easiermode itself:
+
+```bash
+conda env remove -n easiermode -y      # your easiermode conda environment
+rm -r ~/.easiermode                    # your personal settings
+rm -r <easiermode>                     # the folder you cloned, with its tools/ (about 35 GB)
+```
+
+- Using your lab's shared easiermode folder? Run only the first two lines; the shared folder belongs to the person
+  who installed it.
+- easiermode also wrote your `~/easymode/settings.txt` (which AreTomo3 easymode uses): `rm -r ~/easymode`
+  removes it, together with the easymode models it downloaded.
+
+## All commands
+
+`easiermode run` does all of these in order; you need them only to do one part by hand.
+
+| Command | What it does |
+|---|---|
+| `setup` | your personal settings: where the tools are, Slurm partition (`run` does it the first time) |
+| `init` | writes the project config `<work>/easiermode.yaml` (run again to change options; other values stay) |
+| `link` | links raw movies and cleaned `.mdoc` files into the working folder (`--check` to verify) |
+| `gain` | prepares the gain reference |
+| `wrapper` | lets easymode read the easiermode settings (once per easymode install; backup first) |
+| `recon` | the reconstruction: motion/CTF, alignment, MissAlignment, tomograms, then validate/denoise/segment (`--steps 00011111` to start at a given step) |
+| `resume` | continues a stopped reconstruction |
+| `axis` | checks for tilt series recorded 180 degrees rotated, and fixes them |
+| `post` | validate, denoise and segment existing tomograms |
+| `validate` | the validation report |
+| `status` | progress of a project (`--tools`: checks the tools and GPUs too) |
+| `sbatch` | writes Slurm job scripts (`recon`, `post`, `resume`) for you to submit |
+
+Every command: `easiermode <command> --help`. Rules for AI assistants working on this repo: `CLAUDE.md`.
 
 ## Tests
 
