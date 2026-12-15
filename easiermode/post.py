@@ -35,6 +35,35 @@ class PostError(ValueError):
     pass
 
 
+def _stale(work, out, raw_dir, patterns):
+    """True if some file in <out> is older than the tomogram it was made from (the tomograms were remade since)."""
+    for pat in patterns:
+        for f in glob.glob(os.path.join(work, out, pat)):
+            src = os.path.join(work, raw_dir, os.path.basename(f))
+            if os.path.isfile(src) and os.path.getmtime(src) > os.path.getmtime(f):
+                return True
+    return False
+
+
+def fresh_output(work, out, raw_dir, patterns):
+    """Output folder for denoising without overwriting: <out>, or <out>_2, <out>_3, ... The last existing one of
+    these is used again (a stopped run resumes there), unless its files are older than the tomograms, i.e. the
+    tomograms were reconstructed again (e.g. after MissAlignment): then the next free name, so the earlier
+    results stay for comparison."""
+    base = str(out).rstrip(os.sep)
+    names = [base] + ['%s_%d' % (base, k) for k in range(2, 1000)]
+    last = None
+    for n in names:
+        if not os.path.isdir(os.path.join(work, n)):
+            break
+        last = n
+    if last is None:
+        return base
+    if _stale(work, last, raw_dir, patterns):
+        return names[names.index(last) + 1]
+    return last
+
+
 def _bool(v, name):
     if isinstance(v, bool):
         return v
@@ -85,6 +114,10 @@ def post_settings(cfg, denoise=None, segment=None, method=None, ts=None):
         ts = [ts]
     patterns = ['%s_%.2fApx.mrc' % (x, apix) for x in (ts or ['*'])]
     gpus = (cfg.get('compute') or {}).get('gpus')
+    raw_dir = os.path.join('warp_tiltseries', 'reconstruction')
+    d['asked_output'] = d['output']
+    if not d['overwrite']:
+        d['output'] = fresh_output(work, d['output'], raw_dir, patterns)
     return {'work': work, 'denoise': d, 'segment': g, 'patterns': patterns, 'gpus': gpus,
             'raw_dir': os.path.join('warp_tiltseries', 'reconstruction')}
 
@@ -171,6 +204,9 @@ def plan(cfg, log, denoise=None, segment=None, after_recon=False, gpu_check=True
             log('    [denoise   RUN ] %s' % denoise_command(p, gpus, x))
         log('                     method %s, output %s/, %s' % (
             d['method'], d['output'], 'existing files overwritten' if d['overwrite'] else 'existing files kept'))
+        if d['output'] != d['asked_output']:
+            log('                     (the earlier denoised results in %s/... were made from older tomograms; '
+                'they stay, the new ones go to %s/)' % (d['asked_output'], d['output']))
         n_done = _count(work, d['output'], p['patterns'])
         if n_done and not d['overwrite']:
             warnings.append('%d tomograms already in %s/ are kept and not redone; if the reconstruction changed, '

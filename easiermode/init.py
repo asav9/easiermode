@@ -276,10 +276,13 @@ def run_init(src, work, name=None, raw_root=None, site=None, apply=False, missal
         if val is None or not str(val).strip():
             outs[opt] = None                 # default folder inside the work folder
             continue
-        val = os.path.abspath(os.path.expanduser(str(val).strip()))
+        val = os.path.expanduser(str(val).strip())
+        val = os.path.abspath(val if os.path.isabs(val) else os.path.join(work, val))   # a bare name: in the work folder
         outs[opt] = val
         parent = os.path.dirname(val.rstrip(os.sep))
-        if not os.path.isdir(parent):
+        if parent == work.rstrip(os.sep):
+            pass                             # the work folder: made by init
+        elif not os.path.isdir(parent):
             problems.append('%s: parent folder does not exist: %s' % (opt, parent))
         elif not os.access(parent, os.W_OK):
             problems.append('%s: no write permission in %s' % (opt, parent))

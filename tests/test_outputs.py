@@ -180,3 +180,14 @@ def test_allow_failed_moves_unaligned_tomostar_out_of_warps_input(tmp_path):
     assert (tmp_path / recon.LEFT_OUT_DIR / 'TS_2.tomostar').exists()
     assert (tmp_path / 'tomostar' / 'TS_1.tomostar').exists()
     assert recon.leave_out_unaligned(w, said.append) == []     # second time: nothing left to move
+
+
+def test_missalignment_skips_tilt_series_left_out_by_allow_failed(tmp_path):
+    from easiermode import missalign
+    w = _project(tmp_path)
+    (tmp_path / 'mdoc_clean' / 'TS_2.mrc.mdoc').write_text('x')
+    (tmp_path / 'tomostar' / 'TS_2.tomostar').write_text('x')
+    (tmp_path / 'warp_tiltseries' / 'TS_2.xml').write_text('x')
+    assert missalign.ts_names(w) == ['TS_1', 'TS_2']
+    recon.leave_out_unaligned(w, lambda m: None)
+    assert missalign.ts_names(w) == ['TS_1']

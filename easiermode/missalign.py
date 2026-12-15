@@ -71,7 +71,11 @@ def split_steps(steps):
 
 
 def ts_names(work):
-    return sorted(os.path.basename(p)[:-4] for p in glob.glob(os.path.join(work, 'warp_tiltseries', '*.xml')))
+    """Tilt series with an XML, except those recon --allow-failed left out (no AreTomo3 alignment; their .tomostar
+    is in tomostar_left_out/, recon.LEFT_OUT_DIR): MissAlignment cannot use them."""
+    left_out = os.path.join(work, 'tomostar_left_out')
+    return sorted(n for n in (os.path.basename(p)[:-4] for p in glob.glob(os.path.join(work, 'warp_tiltseries', '*.xml')))
+                  if not os.path.isfile(os.path.join(left_out, n + '.tomostar')))
 
 
 def last_complete_iter(madir, names, need_ckpt=False):

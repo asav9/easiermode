@@ -85,3 +85,39 @@ def test_template_thickness_default_and_custom():
     a = yaml.safe_load(config.render_template('p', '/src', '/work', raw_root='/', site='workstation', envs=ENVS,
                                               thickness=2000))['acquisition']
     assert a['thickness'] == 2000
+
+
+def test_init_puts_a_bare_output_name_in_the_work_folder(tmp_path):
+    from easiermode import config
+    from easiermode.init import run_init
+    raw = tmp_path / 'raw' / 'ds'
+    raw.mkdir(parents=True)
+    work = tmp_path / 'work'
+    assert run_init(str(raw), str(work), raw_root=str(tmp_path / 'raw'), site='workstation', denoise='iso',
+                    denoise_out='denoised_iso_ma', apply=True) == 0
+    c = config.load(str(work / config.CONFIG_NAME))
+    assert c['denoise']['output'] == str(work / 'denoised_iso_ma')
+
+
+def test_denoise_goes_to_a_new_numbered_folder_when_the_tomograms_were_remade(tmp_path):
+    import os
+    from easiermode import post
+    w = tmp_path
+    rec = w / 'warp_tiltseries' / 'reconstruction'
+    rec.mkdir(parents=True)
+    tomo = rec / 'TS_1_10.00Apx.mrc'
+    tomo.write_text('x')
+    cfg = {'project': {'work': str(w)}, 'denoise': {'enabled': True}}
+    assert post.post_settings(cfg)['denoise']['output'] == 'denoised_iso'          # nothing there yet
+    (w / 'denoised_iso').mkdir()
+    done = w / 'denoised_iso' / 'TS_1_10.00Apx.mrc'
+    done.write_text('x')
+    os.utime(tomo, (1000, 1000))
+    os.utime(done, (2000, 2000))
+    assert post.post_settings(cfg)['denoise']['output'] == 'denoised_iso'          # newer than the tomogram: resume
+    os.utime(tomo, (3000, 3000))                                                     # tomogram remade
+    assert post.post_settings(cfg)['denoise']['output'] == 'denoised_iso_2'
+    (w / 'denoised_iso_2').mkdir()
+    assert post.post_settings(cfg)['denoise']['output'] == 'denoised_iso_2'        # stopped run: same folder again
+    cfg['denoise']['overwrite'] = True
+    assert post.post_settings(cfg)['denoise']['output'] == 'denoised_iso'          # overwrite: no new folder

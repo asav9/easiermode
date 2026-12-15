@@ -222,9 +222,9 @@ def build_parser():
     s.add_argument('--segment', default=None,
                    help='easymode features to segment after recon, comma separated (e.g. membrane,ribosome), or off')
     s.add_argument('--denoise-out', default=None,
-                   help='optional: folder for denoised tomograms (default: <work>/denoised_<method>/)')
+                   help='optional: folder for denoised tomograms (default: <work>/denoised_<method>/; a bare name is put in <work>)')
     s.add_argument('--segment-out', default=None,
-                   help='optional: folder for segmentations (default: <work>/segmented/)')
+                   help='optional: folder for segmentations (default: <work>/segmented/; a bare name is put in <work>)')
     s.add_argument('--site', choices=list(cfgmod.SITE_NAMES), default=None,
                    help='workstation or hpc (default: site of easiermode setup)')
     s.add_argument('--tilt-axis', type=float, default=None,
@@ -256,9 +256,9 @@ def build_parser():
     s.add_argument('--segment', default=None,
                    help='easymode features to segment after recon, comma separated (e.g. membrane,ribosome), or off')
     s.add_argument('--denoise-out', default=None,
-                   help='optional: folder for denoised tomograms (default: <work>/denoised_<method>/)')
+                   help='optional: folder for denoised tomograms (default: <work>/denoised_<method>/; a bare name is put in <work>)')
     s.add_argument('--segment-out', default=None,
-                   help='optional: folder for segmentations (default: <work>/segmented/)')
+                   help='optional: folder for segmentations (default: <work>/segmented/; a bare name is put in <work>)')
     s.add_argument('--site', choices=list(cfgmod.SITE_NAMES), default=None,
                    help='workstation or hpc (default: site of easiermode setup)')
     s.add_argument('--tilt-axis', type=float, default=None,
