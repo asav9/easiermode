@@ -109,7 +109,9 @@ def warp_commands(s, ext='.tif'):
     if s['gain']:
         gain = ' --gain_path %s' % shlex.quote(s['gain']) + ''.join(' ' + f for f in s['gain_flags'])
     common = '--angpix %s --bin %d --exposure %s%s' % (_num(s['apix']), s['bin'], _num(s['dose']), gain)
-    x, y = s['image_size']
+    # WarpTools tomogram X x Y is the movie's height x width (as easymode passes it: rows x cols). With width x height
+    # the K3 tomograms were cropped by ~30% along the tilt axis and had empty bands at both sides (seen 2026-12-15).
+    y, x = s['image_size']
     z = int(s['thickness'] // s['apix'])
     dev = ''
     if s['gpus']:
@@ -316,6 +318,26 @@ def _image_size(work, ext):
     except Exception:
         return None
     return int(x), int(y)
+
+
+VOLUME_RE = re.compile(r'VolumeDimensionsAngstrom="\s*([-0-9.eE+]+)\s*,\s*([-0-9.eE+]+)')
+
+
+def _volume_swapped(work, image_size, apix):
+    """True if a tilt-series XML holds the volume X x Y as movie width x height (the old, cropped size)."""
+    w, h = image_size or (0, 0)
+    if not w or not h or w == h:
+        return False
+    for xml in sorted(glob.glob(os.path.join(work, 'warp_tiltseries', '*.xml')))[:1]:
+        try:
+            with open(xml, 'r', errors='replace') as fh:
+                m = VOLUME_RE.search(fh.read(20000))
+        except OSError:
+            return False
+        if m:
+            x, y = float(m.group(1)), float(m.group(2))
+            return abs(x - w * apix) < 0.01 * w * apix and abs(y - h * apix) < 0.01 * h * apix
+    return False
 
 
 def _frame_ext(work):
@@ -643,6 +665,11 @@ def run_recon(cfg, apply=False, steps='11111111', force_align=False, allow_faile
         if not s['image_size']:
             problems.append('could not read the movie size; set recon.image_size: "XxY" in the config')
             s['image_size'] = (0, 0)
+    if _volume_swapped(work, s['image_size'], s['apix']) and 2 not in todo and any(i >= 5 for i in todo):
+        problems.append('the tilt series were imported with the tomogram X and Y swapped (easiermode engine before '
+                        '2026-12-15): their tomograms are cropped by ~30%%. Import again from step 2 (motion correction '
+                        'is kept): easiermode recon --config %s --engine easiermode --steps 01111111 --force-align '
+                        '--apply' % cfg.get('_path', '<easiermode.yaml>'))
     if s['gain'] and not os.path.isfile(s['gain']):
         problems.append('acquisition.gain file not found: %s' % s['gain'])
     if not s['gain'] and (cfg.get('acquisition') or {}).get('gain_ref'):

@@ -26,7 +26,7 @@ def test_settings_and_motion(tmp_path):
     assert s['proc_apix'] == 1.85
     for k in ('settings_fs', 'settings_ts'):
         assert '--angpix 0.925 --bin 1 --exposure 1.7 --gain_path /x/gain.mrc' in c[k]
-    assert '--tomo_dimensions 11520x8184x3243' in c['settings_ts']      # X x Y x Z, unbinned pixels
+    assert '--tomo_dimensions 8184x11520x3243' in c['settings_ts']      # movie height x width x Z, as easymode
     assert '--m_grid 1x1x20' in c[1] and '--c_range_max 3.7' in c[1] and '--out_average_halves' in c[1]
     assert '--device_list' not in c[1]
 
@@ -104,3 +104,16 @@ def test_motion_uses_20_time_points_for_any_frame_count(tmp_path):
     for frames in (None, 51, 20):                      # None = mixed 20/51 frames (link leaves it empty)
         s, c = _cmds(tmp_path, frames_per_tilt=frames)
         assert '--m_grid 1x1x20 ' in c[1]
+
+
+def test_volume_size_swapped_by_the_old_engine_is_found(tmp_path):
+    """Seen 2026-12-15: the easiermode engine passed width x height; K3 tomograms were cropped along the tilt axis."""
+    from easiermode.recon import _volume_swapped
+    d = tmp_path / 'warp_tiltseries'
+    d.mkdir()
+    xml = d / 'TS_1_ts_001.xml'
+    xml.write_text('<TiltSeries VolumeDimensionsAngstrom="10656, 7570.2, 2999.7751" />')
+    assert _volume_swapped(str(tmp_path), (11520, 8184), 0.925)
+    xml.write_text('<TiltSeries VolumeDimensionsAngstrom="7570.2, 10656, 1" />')
+    assert not _volume_swapped(str(tmp_path), (11520, 8184), 0.925)
+    assert not _volume_swapped(str(tmp_path / 'nothing'), (11520, 8184), 0.925)

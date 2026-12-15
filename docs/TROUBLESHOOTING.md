@@ -103,6 +103,12 @@ about them. Most are checked automatically; this list explains the messages.
   movie): WarpTools leaves that movie out and exits with 1 even when only 2 of 4000 failed. easiermode reads
   `Finished: N processed, M failed`, accepts up to 10% failed with a WARNING and goes on; more stops the run.
   The left-out tilts are simply missing from that tilt series.
+- Tomograms from the easiermode engine (`easiermode run`) made before 2026-12-15 have X and Y swapped: on a K3
+  (11520 x 8184 movies) they are 1066 x 758 px at 10 A instead of 758 x 1066, cropped by ~30% along the tilt axis,
+  with empty bands at both sides. The tomogram X x Y must be the movie height x width, as easymode passes it.
+  `easiermode recon` now refuses to go on with such a project and prints the fix: import again from step 2
+  (motion correction is kept), `easiermode recon --config <work>/easiermode.yaml --engine easiermode --steps
+  01111111 --force-align --apply`. MissAlignment reads the volume size from the tilt-series XMLs, so it runs again.
 - Check the handedness (`easiermode validate` reports it). Wrong handedness makes tomograms look like noise.
 - Never delete `warp_frameseries/`: rebuilding it means hours of motion correction, and later steps
   (re-extraction, M) need it.
