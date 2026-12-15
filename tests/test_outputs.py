@@ -158,3 +158,13 @@ def test_step2_needs_only_the_tomostar_files(tmp_path):
     (w / 'tomostar' / 'TS_1.tomostar').unlink()
     assert 'step 2' in ' '.join(recon.check_outputs(str(w), '01000000', '.tif'))
     assert 'tilt-series XMLs' in ' '.join(recon.check_outputs(str(w), '00100000', '.tif'))
+
+
+def test_allow_failed_leaves_unaligned_ts_out_of_later_checks(tmp_path):
+    w = _project(tmp_path)
+    (tmp_path / 'mdoc_clean' / 'TS_2.mrc.mdoc').write_text('x')    # AreTomo3 skipped it: no .aln, no tomogram
+    assert recon.no_aln(w) == ['TS_2']
+    s = {'work': w, '_settings_done': True}
+    c = {i: 'tool step %d' % i for i in range(1, 9)}
+    assert recon._one_step(s, c, 8, _SilentRunner(), [0], False, False) == 1      # without --allow-failed: stop
+    assert recon._one_step(s, c, 8, _SilentRunner(), [0], False, True) == 0       # with it: TS_2 left out

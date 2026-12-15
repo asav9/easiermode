@@ -407,6 +407,12 @@ def few_failed(out, limit=0.1):
     return None
 
 
+def no_aln(work):
+    """Tilt series without an AreTomo3 .aln (AreTomo3 failed or skipped them)."""
+    return [t for t in ts_names(work)
+            if not os.path.isfile(os.path.join(work, 'warp_tiltseries', 'tiltstack', t, t + '.aln'))]
+
+
 def check_outputs(work, steps, ext, skip_ts=()):
     """Files each requested step must leave behind. Returns a list of problems (empty: all there).
     easymode and WarpTools can end with exit code 0 and no error message without having done anything (a wrong
@@ -1013,7 +1019,12 @@ def _one_step(s, c, i, runner, gpus, force_align, allow_failed):
                        % (i, STEP_NAMES[i - 1], code))
             return 1
         bits = ''.join('1' if k == i else '0' for k in range(1, 9))
-        if say_outputs(runner.say, check_outputs(work, bits, _frame_ext(work) or '.tif')):
+        # --allow-failed: TS that AreTomo3 could not align (no .aln) are unselected in Warp and left out after step 4
+        skip = set(no_aln(work)) if allow_failed and i >= 5 else set()
+        if skip and i == 5:
+            runner.say('--allow-failed: %d TS without an AreTomo3 alignment are left out: %s'
+                       % (len(skip), ', '.join(sorted(skip))))
+        if say_outputs(runner.say, check_outputs(work, bits, _frame_ext(work) or '.tif', skip_ts=skip)):
             return 1
     return 0
 
