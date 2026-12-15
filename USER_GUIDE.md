@@ -188,7 +188,8 @@ for every tilt series. Ask: "Which tilt axis should AreTomo3 use?"
 Tomogram thickness (`--thickness`, in A; 10 A = 1 nm): the height (z) of the reconstructed volume. Ask: "The
 default is 3000 A (300 nm). What thickness do you want?"
 - `3000` (default): fits many FIB lamellae (often about 150-250 nm thick).
-- Larger (e.g. `4000`-`6000`): thicker samples, or to be sure both lamella surfaces are inside the volume
+- Larger (e.g. `4000`-`6000`): thicker samples, or lamellae with a large milling angle (the lamella lies tilted by
+  its pretilt in the tomogram, which needs about 200 nm more at 15 degrees; docs/TROUBLESHOOTING.md), or to be sure both lamella surfaces are inside the volume
   (a tilted or uneven lamella needs more room than its thickness). Cons: bigger files and a slower
   reconstruction, about in proportion.
 - Smaller (e.g. `2000`): thin samples; smaller and faster, but anything above or below is cut off.

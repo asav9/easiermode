@@ -57,7 +57,16 @@ about them. Most are checked automatically; this list explains the messages.
 - AreTomo3 can pick the 180-degree direction for some tilt series even with a fixed axis, so part of the dataset
   is mirrored. `easiermode recon` detects this after alignment and rotates those back (`recon.fix_axis180`);
   `easiermode axis` does the same by hand.
-- `-TiltCor 1` for lamellae / pretilted samples, `0` for flat holey carbon (`recon.tilt_cor`).
+- `-TiltCor 1` for lamellae / pretilted samples, `0` for flat holey carbon (`recon.tilt_cor` in `easiermode.yaml`;
+  default 1). For holey-carbon grids set it to 0 by hand.
+- Lamella pretilt: a FIB lamella is tilted by its milling angle (e.g. 15 degrees) against the stage. easiermode does
+  NOT correct this (AreTomo3 tilt offset alpha0 = 0), so the lamella lies tilted in the tomogram. That is a valid
+  reconstruction (microscope frame), but it needs more Z: about (tomogram width across the tilt axis) x
+  tan(pretilt), e.g. 760 nm x tan 15 = about 200 nm more. Check an XZ slice; if the lamella ends are cut, raise
+  `--thickness` (only step 8 runs again). Why not corrected: AreTomo3 estimates alpha0 from the CTF per tilt
+  series; on low-signal tissue lamellae (all milled at 15 degrees) it gave +9..+21 for two thirds but negative
+  values for 7 of 37, even within one lamella, so per-tilt-series estimates were not usable. Holey-carbon grids
+  have no pretilt.
 - Dark tilts are kept (`-DarkTol 0.01`), else the tilt count no longer matches on import.
 - `AreTomo failed` in the log must be 0: a failed tilt series could otherwise import an OLD alignment.
   easiermode stops before import when it sees failures.
