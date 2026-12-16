@@ -121,6 +121,7 @@ easiermode run --src <raw data folder> --work <working folder> --apix 0.925 --do
 | `--segment membrane,ribosome` | off | segment these easymode features after the reconstruction |
 | `--tilt-axis <deg>` | -84.2 (Krios + K3) | needed for data from another microscope or camera: ask your facility, or use `--tilt-axis measure` (AreTomo3 measures it on a few tilt series, prints it and stops; then run again with that value). `init`/`run` stop and ask for it when the mdocs look like another microscope |
 | `--gain <file>` | found automatically | the gain reference, if the automatic choice is wrong |
+| `--defects auto` | auto (new projects) | hot/dead camera pixels go into a defect map for WarpTools (`none` = no map, or give a map file). On a project that ran without a map, `--defects auto` looks for them first and, if it finds any, redoes everything from motion correction |
 
 Time: about 4 min per tilt series per GPU for the reconstruction, plus about 3 min each for MissAlignment and
 denoising. All GPUs of the machine are used.
@@ -156,6 +157,7 @@ run and redoes only what the change needs:
 | `--thickness` | the tomograms, then denoise |
 | `--denoise`, `--segment` | only denoise / segmentation |
 | `--apix`, `--dose`, `--gain`, `--tilt-axis` | everything |
+| `--defects auto` on a project that ran without a defect map | everything, when hot/dead pixels are found (nothing otherwise) |
 
 Earlier denoised tomograms are kept: when the tomograms were remade, the new ones go to `denoised_iso_2/`,
 then `_3`, ..., so you can compare. Without `--apply`, `run` only says what it would redo.

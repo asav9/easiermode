@@ -46,9 +46,9 @@ about them. Most are checked automatically; this list explains the messages.
   only a factor near 1). AreTomo/MotionCor-type motion correction (e.g. AreTomoLive) finds hot pixels itself,
   so its tomograms do not show the line. easiermode: `acquisition.defects: auto` (the default for new
   projects) finds them in 40 movies when recon step 1 starts and writes `gain/defects.mrc`; it is passed to
-  WarpTools with `--defects_path`. Projects made before 2026-12-16: `easiermode defects --config <yaml>`
-  (dry-run shows what it finds), then `--apply`, then `easiermode run` again: it redoes everything from
-  motion correction. WarpTools applies the map upside down relative to the TIFF rows (tested 2026-12-16), so
+  WarpTools with `--defects_path`. Projects that ran without a map: the same `easiermode run`
+  command with `--defects auto` added (in a GPU session, not on an HPC submit node). It looks for the pixels
+  first and, if it finds any, redoes everything from motion correction; the folder stays as it is. WarpTools applies the map upside down relative to the TIFF rows (tested 2026-12-16), so
   `defects.mrc` is stored that way; `defects.csv` lists the pixels in TIFF rows.
 - `Image dimensions don't match those of the defect map` from WarpTools `fs_motion_and_ctf`, every movie failed:
   the motion correction is redone with a defect map while the old averages are still in

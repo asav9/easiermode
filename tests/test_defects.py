@@ -139,3 +139,36 @@ def test_averages_stay_when_the_map_is_the_same_or_there_is_no_motion_correction
     d2 = tmp_path / 'b'
     _fs(d2, '')
     assert recon.set_aside_averages(str(d2), None, 'S1', print) is None
+
+
+def test_old_project_with_defects_none_is_no_change(tmp_path):
+    _finished(tmp_path, _cfg(tmp_path))                        # made before defect maps: no map was used
+    assert progress.rerun_plan(_cfg(tmp_path, defects='none'))['action'] == 'nothing'
+
+
+def test_run_defects_auto_on_a_project_that_ran_finds_them_now(tmp_path, monkeypatch):
+    from easiermode import run
+    import easiermode.defects as dmod
+    called = []
+
+    def fake_auto(cfg):
+        called.append(1)
+        cfg['acquisition']['defects'] = '/w/gain/defects.mrc'
+    monkeypatch.setattr(dmod, 'auto_defects', fake_auto)
+    no_guard = lambda cfg, what: None
+    c = _cfg(tmp_path, defects='auto')
+    assert run._defects_now(c, 'auto', no_guard) == 0 and not called          # no motion correction yet: step 1
+    _fs(tmp_path, '')                                                          # motion correction without a map
+    assert run._defects_now(c, None, no_guard) == 0 and not called            # not asked for
+    assert run._defects_now(c, 'auto', lambda cfg, what: 'submit node') == 1 and not called
+    assert run._defects_now(c, 'auto', no_guard) == 0 and called
+    p = run.plan_again(c)                       # no easiermode_lastrun.json, as in projects from older versions
+    assert (p['steps'], p['force_align']) == ('11111111', True) and 'without a defect map' in p['reason']
+
+
+def test_plan_again_keeps_the_plan_when_the_motion_correction_used_the_same_map(tmp_path):
+    from easiermode import run
+    _finished(tmp_path, _cfg(tmp_path, defects='/w/gain/defects.mrc'))
+    _fs(tmp_path, '/w/gain/defects.mrc')
+    assert run.plan_again(_cfg(tmp_path, defects='/w/gain/defects.mrc'))['action'] == 'nothing'
+    assert run.plan_again(_cfg(tmp_path, defects='auto'))['steps'] == '11111111'   # snapshot map vs auto: rerun_plan

@@ -183,7 +183,7 @@ _OPTION_LINES = {
     ('link', 'keep_list'): 'keep',
     ('denoise', 'enabled'): 'denoise', ('denoise', 'method'): 'denoise', ('denoise', 'output'): 'denoise_out',
     ('segment', 'enabled'): 'segment', ('segment', 'features'): 'segment', ('segment', 'output'): 'segment_out',
-    ('missalignment', 'mode'): 'missalignment',
+    ('missalignment', 'mode'): 'missalignment', ('acquisition', 'defects'): 'defects',
 }
 # always written fresh: the version, the folders of this run, and the tools from the user settings (easiermode setup)
 _ALWAYS_NEW = {('', 'easiermode_version'), ('project', 'src'), ('project', 'work'), ('missalignment', 'model_cache')}
@@ -261,7 +261,7 @@ def _changed_lines(old, new):
 
 def run_init(src, work, name=None, raw_root=None, site=None, apply=False, missalignment=None,
              apix=None, dose=None, gain=None, keep=None, denoise=None, segment=None,
-             denoise_out=None, segment_out=None, tilt_axis=None, thickness=None):
+             denoise_out=None, segment_out=None, tilt_axis=None, thickness=None, defects=None):
     site_given, name_given, raw_root_given, gain_given = site, name, raw_root, gain
     segment_given = segment
     from .settings import load_settings, SettingsError
@@ -330,6 +330,13 @@ def run_init(src, work, name=None, raw_root=None, site=None, apply=False, missal
         problems.append('--denoise-out and --segment-out must be different folders')
     if tilt_axis is not None and not -180 <= tilt_axis <= 180:
         problems.append('--tilt-axis %s is outside -180..180 degrees' % tilt_axis)
+    if defects is not None:
+        if str(defects).strip().lower() in ('auto', 'none'):
+            defects = str(defects).strip().lower()
+        else:
+            defects = os.path.abspath(os.path.expanduser(str(defects)))
+            if not os.path.isfile(defects):
+                problems.append('--defects file not found: %s (give auto, none or a defect map file)' % defects)
     if thickness is not None and not 200 <= thickness <= 20000:
         problems.append('--thickness %s is not a plausible tomogram thickness in A (200-20000 A = 20-2000 nm)'
                         % thickness)
@@ -355,7 +362,10 @@ def run_init(src, work, name=None, raw_root=None, site=None, apply=False, missal
                             ('apix', apix), ('dose', dose), ('tilt_axis', tilt_axis), ('thickness', thickness),
                             ('gain', gain_given), ('keep', keep), ('denoise', denoise), ('segment', segment_given),
                             ('denoise_out', denoise_out), ('segment_out', segment_out),
-                            ('missalignment', missalignment)) if v is not None}
+                            ('missalignment', missalignment), ('defects', defects)) if v is not None}
+    if defects is not None:
+        text = re.sub(r'^  defects:.*$', lambda m: '  defects: %s   # given with --defects' % defects, text,
+                      count=1, flags=re.M)
     text, kept = _keep_old_values(old_text, text, given)
     text = _keep_written_gain(old_text, text)
 

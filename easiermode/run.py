@@ -39,13 +39,33 @@ def _stop(name, code):
     return code or 1
 
 
+def plan_again(cfg):
+    """progress.rerun_plan, plus one check it cannot do from its records: the motion correction on disk was made
+    with another defect map than the config names (e.g. a project from before defect maps, given one later) ->
+    everything again. Read from the warp_frameseries XML, so it works without easiermode_lastrun.json too."""
+    from .progress import rerun_plan
+    from .recon import defects_value, frameseries_defects
+    rp = rerun_plan(cfg)
+    work = os.path.abspath(os.path.expanduser(cfg['project']['work']))
+    want = defects_value((cfg.get('acquisition') or {}).get('defects'))
+    have = frameseries_defects(work)
+    norm = lambda p: os.path.abspath(os.path.expanduser(p)) if p else ''
+    already = rp.get('steps') == '11111111' and rp.get('force_align')
+    if want and have is not None and norm(have) != norm(want) and not already:
+        rp = {'action': 'recon', 'steps': '11111111', 'force_align': True,
+              'reason': 'the motion correction was made %s, the config now names the defect map %s -> everything '
+                        'again (finished movies are redone too)' % ('with ' + have if have else 'without a defect map',
+                                                                    want)}
+    return rp
+
+
 def _recon_again(cfg):
     """Reconstruction step of easiermode run: first time all steps; on a project that ran before only what is
     unfinished or what the changed settings need (progress.rerun_plan). Tilt series AreTomo3 cannot align are left
     out by themselves while they are at most 10 % (recon.AUTO_FAILED_MAX)."""
-    from .progress import phase, rerun_plan
+    from .progress import phase
     from .recon import run_recon
-    rp = rerun_plan(cfg)
+    rp = plan_again(cfg)
     print('Reconstruction this time: %s' % rp['reason'])
     if rp['action'] == 'nothing':
         print('Nothing to run. (To redo a part anyway: easiermode recon --steps ..., or easiermode post.)')
@@ -99,6 +119,29 @@ def _measure(cfg, cfg_path):
     return 0
 
 
+def _defects_now(cfg, given, hpc_guard):
+    """run --defects auto on a project that ran before: find the hot/dead pixels now (not at recon step 1, which
+    a rerun may not do), so the reconstruction plan sees the new map and redoes everything from motion correction.
+    An existing gain/defects.mrc is kept, so asking again changes nothing."""
+    work = os.path.abspath(os.path.expanduser(cfg['project']['work']))
+    from .recon import frameseries_defects
+    if str(given).strip().lower() != 'auto' or frameseries_defects(work) is None:
+        return 0                            # no motion correction yet: recon step 1 does it
+    if str((cfg.get('acquisition') or {}).get('defects')).strip().lower() != 'auto':
+        return 0
+    print('')
+    print('=' * 78)
+    print('easiermode run: defects (--defects auto on a project that ran before)')
+    print('=' * 78)
+    if hpc_guard(cfg, 'defects'):
+        print('ERROR: --defects auto on a project that ran before reads many movies: run this same command in an '
+              'interactive GPU session (not on the submit node).')
+        return 1
+    from .defects import auto_defects
+    auto_defects(cfg)
+    return 0
+
+
 def run_all(init_args, apply=False, chain=3, tools_root=None):
     """init_args: keyword arguments of run_init (src, work, apix, dose, ...)."""
     from . import config as cfgmod
@@ -139,9 +182,12 @@ def run_all(init_args, apply=False, chain=3, tools_root=None):
         print('Plan with --apply: %s.' % ', '.join(STEPS))
         if os.path.isfile(cfg_path):
             try:
-                from .progress import rerun_plan
-                rp = rerun_plan(cfgmod.load(cfg_path))
+                rp = plan_again(cfgmod.load(cfg_path))
                 print('Reconstruction this time (project has run before): %s' % rp['reason'])
+                if str(init_args.get('defects')).strip().lower() == 'auto':
+                    print('--defects auto: hot/dead camera pixels are looked for first (CPU, a few minutes). If a '
+                          'defect map is written, everything is done again from motion correction (as long as the '
+                          'first run); if none are found, the plan above stays.')
             except Exception as e:          # the plan is only information here
                 print('(could not read the earlier runs: %s)' % e)
         print('On an HPC submit node the reconstruction is not run here: a batch job chain of %d jobs is written '
@@ -189,6 +235,9 @@ def run_all(init_args, apply=False, chain=3, tools_root=None):
         return _stop('wrapper', rc)
 
     from .slurm import hpc_guard
+    rc = _defects_now(cfg, init_args.get('defects'), hpc_guard)
+    if rc:
+        return _stop('defects', rc)
     if measure:
         if hpc_guard(cfg, 'recon'):
             print('ERROR: --tilt-axis measure needs a GPU: run this same command in an interactive GPU session.')

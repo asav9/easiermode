@@ -348,6 +348,9 @@ def rerun_plan(cfg):
                 'reason': 'everything is done (no record of the settings it used, %s: made before this feature; '
                           'to redo a part, use easiermode recon --steps)' % SNAPSHOT}
     new = _jsonable(snapshot_values(cfg))
+    of, nf = old.setdefault('full', {}), new.setdefault('full', {})
+    if of.get('acquisition.defects') is None and str(nf.get('acquisition.defects', '')).lower() in ('auto', 'none'):
+        of['acquisition.defects'] = nf['acquisition.defects']   # made before defect maps: no map was used either way
     for snap in (old, new):
         full = snap.setdefault('full', {})
         for k, v in _LATER_DEFAULTS.items():

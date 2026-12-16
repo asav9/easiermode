@@ -47,7 +47,8 @@ def _init_kwargs(args):
                 site=args.site, missalignment=args.missalignment,
                 apix=args.apix, dose=args.dose, gain=args.gain, keep=args.keep, denoise=args.denoise,
                 segment=args.segment, denoise_out=args.denoise_out, segment_out=args.segment_out,
-                tilt_axis=args.tilt_axis, thickness=args.thickness)
+                tilt_axis=args.tilt_axis, thickness=args.thickness,
+                defects=getattr(args, 'defects', None))
 
 
 def cmd_init(args):
@@ -300,6 +301,10 @@ def build_parser():
     s.add_argument('--missalignment', choices=list(cfgmod.MA_MODES), default=None,
                    help='MissAlignment after AreTomo3: off (default, skip), pretrained (easymode models, '
                         'no training) or train (own models, days of GPU time)')
+    s.add_argument('--defects', default=None,
+                   help='hot/dead camera pixels: auto (default for new projects: found from the movies), none, or '
+                        'a defect map file. On a project that ran without a map, --defects auto finds them now and, '
+                        'if there are any, redoes everything from motion correction')
     s.add_argument('--tools-root', default=None,
                    help='the tools folder (with VERSIONS.txt), e.g. your lab\'s install: runs easiermode setup with it '
                         'first (needed once per person; later runs remember it)')
