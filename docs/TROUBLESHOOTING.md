@@ -50,6 +50,10 @@ about them. Most are checked automatically; this list explains the messages.
   command with `--defects auto` added (in a GPU session, not on an HPC submit node). It looks for the pixels
   first and, if it finds any, redoes everything from motion correction; the folder stays as it is. WarpTools applies the map upside down relative to the TIFF rows (tested 2026-12-16), so
   `defects.mrc` is stored that way; `defects.csv` lists the pixels in TIFF rows.
+- `CONFLICT: <TS>.mrc.mdoc is in .../mdoc_clean but not in this plan` for 1-tilt (aborted) series, when a project
+  linked by an older easiermode is run again: since link.min_tilts (default 10) such series are left out, and older
+  versions had written their clean mdocs. easiermode now moves those to `mdoc_clean_left_out/` (and their tomostar
+  to `tomostar_left_out/`) with `--apply` instead of stopping; just run the same command again.
 - `Image dimensions don't match those of the defect map` from WarpTools `fs_motion_and_ctf`, every movie failed:
   the motion correction is redone with a defect map while the old averages are still in
   `warp_frameseries/average/` (tested 2026-12-16). `easiermode recon` moves that folder to

@@ -22,7 +22,9 @@ Safety
   - --apply is refused while any tilt series has missing or ambiguous frames
     (set link.skip_incomplete: true, or --skip-incomplete, to leave those tilt series out).
   - Tilt series with fewer than link.min_tilts tilts (default 10; aborted acquisitions) are left out
-    with a WARNING: AreTomo3 cannot align them and recon would stop at step 4.
+    with a WARNING: AreTomo3 cannot align them and recon would stop at step 4. A clean mdoc of such a tilt series
+    left from an earlier link (made before this rule) is not a conflict: --apply moves it to mdoc_clean_left_out/
+    (and its tomostar to tomostar_left_out/), so recon does not process it. Nothing is deleted.
 
 `check_link()` validates an existing working folder (used by `easiermode link --check`).
 """
@@ -167,6 +169,28 @@ def read_keep_list(path, ts_names):
 # easiermode link
 # --------------------------------------------------------------------------------------------
 
+SET_ASIDE_DIR = 'mdoc_clean_left_out'
+
+
+def _set_aside_short(work, mdoc_dir, names):
+    """Move the clean mdoc (and tomostar/<ts>.tomostar) of each tilt series in names out of the way. Both are
+    files easiermode wrote; an existing file at the destination is never overwritten."""
+    moved = []
+    for ts in names:
+        for src, dest_dir in ((os.path.join(mdoc_dir, ts + '.mrc.mdoc'), os.path.join(work, SET_ASIDE_DIR)),
+                              (os.path.join(work, 'tomostar', ts + '.tomostar'), os.path.join(work, 'tomostar_left_out'))):
+            if not os.path.isfile(src):
+                continue
+            os.makedirs(dest_dir, exist_ok=True)
+            dest = os.path.join(dest_dir, os.path.basename(src))
+            if os.path.lexists(dest):
+                dest += '.again'
+            if not os.path.lexists(dest):
+                os.rename(src, dest)
+                moved.append(os.path.relpath(dest, work))
+    return moved
+
+
 def run_link(cfg, apply=False, skip_incomplete=None, keep=None, show=10):
     """Plan (and with apply=True, create) raw_frames/ and mdoc_clean/. Returns an exit code."""
     proj = cfg['project']
@@ -285,7 +309,7 @@ def run_link(cfg, apply=False, skip_incomplete=None, keep=None, show=10):
     errors = []
     referenced = set()
     skipped_ts = []
-    few_ts = []
+    few_ts, few_names = [], set()
 
     for name in names:
         path = ts[name][0]
@@ -331,6 +355,7 @@ def run_link(cfg, apply=False, skip_incomplete=None, keep=None, show=10):
         if len(secs) < min_tilts:
             status = 'SKIPPED'
             few_ts.append('%s (%d)' % (rename(name), len(secs)))
+            few_names.add(rename(name))
         elif incomplete:
             status = 'INCOMPLETE'
             if skip_incomplete:
@@ -383,7 +408,7 @@ def run_link(cfg, apply=False, skip_incomplete=None, keep=None, show=10):
         return 2
 
     # ---- 4. compare plan with what already exists -------------------------------------------
-    to_link, link_ok, conflicts = [], 0, []
+    to_link, link_ok, conflicts, set_aside = [], 0, [], []
     for lp in sorted(link_plan):
         tg = link_plan[lp]
         if os.path.islink(lp):
@@ -399,6 +424,9 @@ def run_link(cfg, apply=False, skip_incomplete=None, keep=None, show=10):
     if os.path.isdir(mdoc_dir):
         for n in sorted(os.listdir(mdoc_dir)):
             if os.path.join(mdoc_dir, n) not in mdoc_plan and n.endswith('.mdoc'):
+                if n.endswith('.mrc.mdoc') and n[:-len('.mrc.mdoc')] in few_names:
+                    set_aside.append(n[:-len('.mrc.mdoc')])     # too few tilts now: moved aside, not a conflict
+                    continue
                 conflicts.append('%s is in %s but not in this plan (left from an earlier link with other names or '
                                  'another keep list); recon would process it too. Start in a new work folder.'
                                  % (n, mdoc_dir))
@@ -500,6 +528,10 @@ def run_link(cfg, apply=False, skip_incomplete=None, keep=None, show=10):
         log('    ERROR: %s' % e)
     if len(errors) > show * 2:
         log('    ... (%d more errors, see the report CSV)' % (len(errors) - show * 2))
+    if set_aside:
+        log('    NOTE: clean mdocs of %d tilt series with too few tilts are left from an earlier link: %s. --apply '
+            'moves them to %s (and their tomostar files to tomostar_left_out/), so recon does not process them.'
+            % (len(set_aside), ', '.join(set_aside[:show]), SET_ASIDE_DIR))
     for c in conflicts[:show]:
         log('    CONFLICT: %s' % c)
     if len(conflicts) > show:
@@ -538,6 +570,9 @@ def run_link(cfg, apply=False, skip_incomplete=None, keep=None, show=10):
             fh.write(mdoc_plan[mp])
         written += 1
 
+    moved = _set_aside_short(work, mdoc_dir, set_aside)
+    if moved:
+        log('    moved aside (too few tilts): %s' % ', '.join(moved))
     broken = [lp for lp in link_plan if not os.path.exists(lp)]
     log('    links created: %d   clean mdocs written: %d   broken links after apply: %d'
         % (made, written, len(broken)))

@@ -266,3 +266,33 @@ def test_link_leaves_out_tilt_series_with_too_few_tilts(tmp_path, capsys):
     open(cfg2, 'w').write(text.replace(work, work2))
     assert cli.main(['link', '--config', cfg2, '--apply']) == 0
     assert len(os.listdir(os.path.join(work2, 'mdoc_clean'))) == 3
+
+
+def test_link_again_moves_aside_short_series_left_from_an_older_link(tmp_path, capsys):
+    """Seen on lab data: a project linked before link.min_tilts had 1-tilt series in mdoc_clean; the new rule then
+    reported them as conflicts and run stopped at link. They are moved aside instead (nothing deleted)."""
+    raw = str(tmp_path / 'raw')
+    make_raw(raw, numbers=(1, 2))
+    short = str(tmp_path / 'short')
+    make_raw(short, numbers=(3,), n_tilts=1)
+    for f in os.listdir(short):
+        if f.startswith('TS_3_'):
+            os.rename(os.path.join(short, f), os.path.join(raw, f))
+    work = str(tmp_path / 'work')
+    assert cli.main(['init', '--src', raw, '--work', work, '--raw-root', raw, '--site', 'workstation', '--apply']) == 0
+    cfg = os.path.join(work, 'easiermode.yaml')
+    text = open(cfg).read()
+    open(cfg, 'w').write(text.replace('min_tilts: 10', 'min_tilts: 0'))      # the older link kept every series
+    assert cli.main(['link', '--config', cfg, '--apply']) == 0
+    os.makedirs(os.path.join(work, 'tomostar'))
+    open(os.path.join(work, 'tomostar', 'TS_3_ts_003.tomostar'), 'w').write('x')
+    open(cfg, 'w').write(text)                                               # the new default: 10
+    capsys.readouterr()
+    assert cli.main(['link', '--config', cfg]) == 0                          # dry-run: no conflict, nothing moved
+    assert 'NOTE: clean mdocs of 1 tilt series with too few tilts' in capsys.readouterr().out
+    assert os.path.isfile(os.path.join(work, 'mdoc_clean', 'TS_3_ts_003.mrc.mdoc'))
+    assert cli.main(['link', '--config', cfg, '--apply']) == 0
+    assert sorted(os.listdir(os.path.join(work, 'mdoc_clean'))) == ['TS_1_ts_001.mrc.mdoc', 'TS_2_ts_002.mrc.mdoc']
+    assert os.path.isfile(os.path.join(work, 'mdoc_clean_left_out', 'TS_3_ts_003.mrc.mdoc'))
+    assert os.path.isfile(os.path.join(work, 'tomostar_left_out', 'TS_3_ts_003.tomostar'))
+    assert cli.main(['link', '--config', cfg, '--check']) == 0
