@@ -101,6 +101,8 @@ def easymode_json(s):
     gain = ''
     if s['gain']:
         gain = ' --gain_path %s' % s['gain'] + ''.join(' ' + f for f in s['gain_flags'])
+    if s.get('defects'):
+        gain += ' --defects_path %s' % s['defects']
     dev = (' --device_list %s' % ' '.join(str(g) for g in s['gpus'])) if s['gpus'] else ''
     return {
         'written_by': 'easiermode',

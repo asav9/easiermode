@@ -74,6 +74,8 @@ Plain one-line explanations for cryo-ET people who are new to programming. Add n
 
 ## Cryo-ET processing terms used by easiermode
 - **gain reference**: an image that corrects the different sensitivity of each camera pixel; raw-count movies are multiplied by it
+- **hot pixel / dead pixel**: a camera pixel that counts far too much (hot) or never counts (dead), at the same place in every image; a hot pixel makes a line of bright dots at one Y in every slice of a tomogram
+- **defect map (easiermode defects)**: an image the size of a movie frame, 1 at bad camera pixels; WarpTools replaces those pixels by their neighbours before motion correction
 - **orientation**: a gain image can be stored flipped relative to the movies: none / flipx (left-right) / flipy (up-down) / rot180
 - **correlation**: how similar two patterns are (-1 to 1); with the right orientation the raw average and 1/gain look alike
 - **binning (bin2)**: averaging 2x2 pixels into one; turns super-resolution pixels into counting pixels

@@ -50,6 +50,7 @@ acquisition:
   frames_per_tilt: null       # information only (from the mdocs); motion always uses m_grid 1x1x20
   gain_ref: {gain_ref}              # gain reference as given (dm4/mrc/tif); easiermode init --gain; easiermode gain converts it
   gain: null                  # gain/gain.mrc written by easiermode gain (raw-count movies), else null
+  defects: auto               # hot/dead camera pixels: auto = found when recon step 1 starts (gain/defects.mrc) | a file | none
 
 link:
   keep_list: {keep}             # optional list or star file; only tilt series named in it are linked

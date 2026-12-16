@@ -240,6 +240,7 @@ rm -r <easiermode>                     # the folder you cloned, with its tools/ 
 | `init` | writes the project config `<work>/easiermode.yaml` (run again to change options; other values stay) |
 | `link` | links raw movies and cleaned `.mdoc` files into the working folder (`--check` to verify) |
 | `gain` | prepares the gain reference |
+| `defects` | finds hot/dead camera pixels in the movies and writes a defect map for WarpTools (`recon` does it by itself at step 1 while `acquisition.defects: auto`, the default) |
 | `wrapper` | lets easymode read the easiermode settings (once per easymode install; backup first) |
 | `recon` | the reconstruction: motion/CTF, alignment, MissAlignment, tomograms, then validate/denoise/segment (`--steps 00011111` to start at a given step) |
 | `resume` | continues a stopped reconstruction |

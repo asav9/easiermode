@@ -260,7 +260,7 @@ def run_resume(cfg, apply=False, force=False, show=12):
 #   post : denoise / segment -> easiermode post (denoise goes to a new <out>_2 folder, see post.fresh_output)
 _NOT_FULL = {('acquisition', 'thickness'), ('recon', 'tomo_apix')}
 # settings added later: a snapshot written before them counts as having the default
-_LATER_DEFAULTS = {'recon.aretomo_axis': 'fixed'}
+_LATER_DEFAULTS = {'recon.aretomo_axis': 'fixed', 'acquisition.defects': 'auto'}
 # 'full' values that do not change the motion correction (step 1): changing only these redoes steps 2-8
 _FROM_IMPORT = {'acquisition.tilt_axis', 'recon.aretomo_axis'}
 

@@ -38,6 +38,18 @@ about them. Most are checked automatically; this list explains the messages.
   estimate.
 - Raw-count (uint8) movies need a gain reference; `easiermode gain` converts a Gatan `.dm4`. The motion-correction
   log must not say `gain_path = null`. A gain given as `.mrc` also works (`--gain <file>.mrc`).
+- Hot camera pixels: a horizontal line of bright dots at the same Y in every XY slice of a tomogram (in XZ at
+  that Y: a fan of straight streaks through one point), in the raw tomogram and the denoised one. Cause: one
+  camera pixel counts far too much in every frame, at the same place in every tilt image. WarpTools removes
+  such pixels only when they are in a defect map; the SerialEM `defects_*.txt` lists only the bad rows at the
+  camera edges, and hot pixels can come and go during a session. The gain does not fix it (a gain value is
+  only a factor near 1). AreTomo/MotionCor-type motion correction (e.g. AreTomoLive) finds hot pixels itself,
+  so its tomograms do not show the line. easiermode: `acquisition.defects: auto` (the default for new
+  projects) finds them in 40 movies when recon step 1 starts and writes `gain/defects.mrc`; it is passed to
+  WarpTools with `--defects_path`. Projects made before 2026-12-16: `easiermode defects --config <yaml>`
+  (dry-run shows what it finds), then `--apply`, then `easiermode run` again: it redoes everything from
+  motion correction. WarpTools applies the map upside down relative to the TIFF rows (tested 2026-12-16), so
+  `defects.mrc` is stored that way; `defects.csv` lists the pixels in TIFF rows.
 - Tilt axis: easiermode passes a fixed axis to AreTomo3 (default -84.2 for a Krios + K3; set yours with
   `--tilt-axis`). Without a fixed axis AreTomo3 can choose a different axis per tilt series and distort tomograms.
   Data from another microscope: `init`/`run` stop and ask for `--tilt-axis`. Unknown? Measure it once per

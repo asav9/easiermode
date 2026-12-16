@@ -76,6 +76,16 @@ def cmd_gain(args):
                     orientation=orientation)
 
 
+def cmd_defects(args):
+    from .defects import run_defects
+    cfg = _load(args)
+    if str(cfg.get('site', '')).strip() == 'hpc' and not os.environ.get('SLURM_JOB_ID'):
+        print('ERROR: easiermode defects reads many movies: not on an HPC submit node. Run it in an interactive '
+              'session (srun), or leave acquisition.defects: auto and the reconstruction job does it.')
+        return 1
+    return run_defects(cfg, n_movies=args.n_movies, apply=args.apply)
+
+
 def _guard(args, what):
     from .slurm import hpc_guard
     cfg = _load(args)
@@ -319,6 +329,13 @@ def build_parser():
                         'far); test = sum some movies and pick the orientation that fits them')
     s.add_argument('--apply', action='store_true', help='write gain/gain.mrc and set acquisition.gain')
     s.set_defaults(func=cmd_gain)
+
+    s = sub.add_parser('defects', help='find hot/dead camera pixels in the movies -> gain/defects.mrc for WarpTools '
+                                       '(CPU, a few minutes; dry-run unless --apply)')
+    s.add_argument('--config', default=None, help='path to easiermode.yaml (default: ./easiermode.yaml)')
+    s.add_argument('--n-movies', type=int, default=40, help='movies read, spread over the dataset (default: %(default)s)')
+    s.add_argument('--apply', action='store_true', help='write gain/defects.mrc and set acquisition.defects')
+    s.set_defaults(func=cmd_defects)
 
     s = sub.add_parser('recon', help='reconstruction: WarpTools + AreTomo3 steps 1-8 (GPU, hours; dry-run unless --apply)')
     s.add_argument('--config', default=None, help='path to easiermode.yaml (default: ./easiermode.yaml)')

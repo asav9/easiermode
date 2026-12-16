@@ -126,6 +126,7 @@ Each dataset (project):
 | exposure per TILT (e/A^2) | 3.7 | dose of ONE tilt image, not per frame, not total |
 | tomogram thickness (A) | 3000 (default) | ask: the default is 3000 A = 300 nm; what should it be? See the choices below |
 | gain reference | found automatically, or none | a Gatan `*Ref*.dm4` in the raw folder or its parent; if there are several (e.g. the next user saved one into the same folder), the one in use when the data was collected, by date, with a `WARN: gain:` line; ask only if the user wants another file or none |
+| hot camera pixels | automatic, do not ask | `acquisition.defects: auto`: recon finds hot/dead camera pixels in 40 movies at step 1 and gives WarpTools a defect map (`gain/defects.mrc`); without it a hot pixel makes a line of bright dots in every tomogram slice |
 | scope | test / all / test then all | see the choices below |
 | MissAlignment | off / pretrained / train | see the choices below |
 | denoise | off / iso / ddw / n2n | see the choices below |

@@ -66,6 +66,13 @@ AXIS_MODES = ('fixed', 'refine', 'search')
 MOTION_TIME_POINTS = 20
 
 
+def defects_value(v):
+    """acquisition.defects -> path of the defect map, or None (null, none, off, auto before it ran)."""
+    if v is None or str(v).strip().lower() in ('', 'none', 'null', 'off', 'false', 'auto'):
+        return None
+    return os.path.expanduser(str(v))
+
+
 def recon_settings(cfg):
     """All values the commands need, from the config. Raises ValueError with a plain message."""
     acq = cfg.get('acquisition') or {}
@@ -83,6 +90,8 @@ def recon_settings(cfg):
         'thickness': float(acq['thickness']),
         'gain': os.path.expanduser(acq['gain']) if acq.get('gain') else None,
         'gain_flags': list(acq.get('gain_flags') or []),
+        'defects': defects_value(acq.get('defects')),
+        'defects_auto': str(acq.get('defects')).strip().lower() == 'auto',
         'bin': int(rec['bin']),
         'tomo_apix': float(rec['tomo_apix']),
         'tilt_cor': int(rec['tilt_cor']),
@@ -113,6 +122,8 @@ def warp_commands(s, ext='.tif'):
     gain = ''
     if s['gain']:
         gain = ' --gain_path %s' % shlex.quote(s['gain']) + ''.join(' ' + f for f in s['gain_flags'])
+    if s.get('defects'):
+        gain += ' --defects_path %s' % shlex.quote(s['defects'])
     common = '--angpix %s --bin %d --exposure %s%s' % (_num(s['apix']), s['bin'], _num(s['dose']), gain)
     # WarpTools tomogram X x Y is the movie's height x width (as easymode passes it: rows x cols). With width x height
     # the K3 tomograms were cropped by ~30% along the tilt axis and had empty bands at both sides (seen 2026-12-15).
@@ -672,6 +683,14 @@ def run_recon(cfg, apply=False, steps='11111111', force_align=False, allow_faile
     gpu_check=False: checking a run that will happen in a batch job (no GPU on this machine is fine)."""
     from . import missalign, post, progress
     log = Log()
+    if apply and str((cfg.get('acquisition') or {}).get('defects')).strip().lower() == 'auto':
+        try:
+            first_step = 1 in parse_steps(steps)
+        except ValueError:
+            first_step = False
+        if first_step:
+            from .defects import auto_defects
+            auto_defects(cfg)          # writes the map (or 'none') into the config and into cfg
     try:
         s = recon_settings(cfg)
     except ValueError as e:
@@ -733,6 +752,8 @@ def run_recon(cfg, apply=False, steps='11111111', force_align=False, allow_faile
                         % (cfg['acquisition']['gain_ref'], cfg.get('_path', '<easiermode.yaml>')))
     elif not s['gain']:
         warnings.append('no gain reference (acquisition.gain: null). Fine for gain-corrected movies only.')
+    if s.get('defects') and not os.path.isfile(s['defects']):
+        problems.append('acquisition.defects file not found: %s' % s['defects'])
     envs = cfg.get('envs') or {}
     warp_env = resolve_env(envs.get('warp'))
     conda_sh = conda_sh_for(warp_env) if warp_env else None
@@ -784,6 +805,9 @@ def run_recon(cfg, apply=False, steps='11111111', force_align=False, allow_faile
     log('    dose per tilt : %s e/A^2     tilt axis: %s (%s; recon.aretomo_axis)' % (
         _num(s['dose']), _num(s['axis']), describe_axis(s)))
     log('    gain          : %s %s' % (s['gain'], ' '.join(s['gain_flags']) or '(no flip/transpose)'))
+    log('    defects       : %s' % (s.get('defects') or ('auto: hot/dead camera pixels are found from the movies when '
+                                                         'step 1 starts' if s['defects_auto'] and 1 in todo else
+                                                         'none (hot camera pixels are not removed)')))
     log('    GPUs          : %s     free disk in work folder: %.1f TB' % (gpus, free_tb))
     log('    envs          : WarpTools from %s; AreTomo3 %s' % (warp_env, s['aretomo']))
 
