@@ -116,3 +116,26 @@ def test_map_is_written_upside_down_for_warptools(tmp_path):
     defects.write_map(str(tmp_path / 'd.mrc'), m, 0.925)
     d = mrcfile.open(str(tmp_path / 'd.mrc')).data
     assert d.dtype == np.float32 and d[4, 2] == 1 and d.sum() == 1
+
+
+def _fs(tmp_path, defects_value):
+    d = tmp_path / 'warp_frameseries'
+    (d / 'average' / 'odd').mkdir(parents=True)
+    (d / 'm1.xml').write_text('<a><Param Name="DefectsPath" Value="%s" /></a>' % defects_value)
+    return d
+
+
+def test_old_averages_are_moved_aside_when_the_defect_map_changes(tmp_path):
+    d = _fs(tmp_path, '')
+    said = []
+    dest = recon.set_aside_averages(str(tmp_path), '/w/gain/defects.mrc', 'S1', said.append)
+    assert dest and (d / 'average_before_S1' / 'odd').is_dir() and not (d / 'average').exists() and said
+
+
+def test_averages_stay_when_the_map_is_the_same_or_there_is_no_motion_correction(tmp_path):
+    _fs(tmp_path, '/w/gain/defects.mrc')
+    assert recon.set_aside_averages(str(tmp_path), '/w/gain/defects.mrc', 'S1', print) is None
+    assert recon.set_aside_averages(str(tmp_path / 'nothing'), '/w/gain/defects.mrc', 'S1', print) is None
+    d2 = tmp_path / 'b'
+    _fs(d2, '')
+    assert recon.set_aside_averages(str(d2), None, 'S1', print) is None

@@ -848,6 +848,8 @@ def run_recon(cfg, apply=False, steps='11111111', force_align=False, allow_faile
             return 0
         with open(os.path.join(work, JSON_NAME), 'w') as fh:
             json.dump(ej, fh, indent=2)
+        if 1 in todo:
+            set_aside_averages(work, s.get('defects'), stamp, log)
         em_envs = [em_env, warp_env]
         first = [log]
         progress.catch_sigterm()
@@ -928,6 +930,8 @@ def run_recon(cfg, apply=False, steps='11111111', force_align=False, allow_faile
     # ---- run ----------------------------------------------------------------------------------
     with open(os.path.join(work, LOCK_NAME), 'w') as fh:
         fh.write('%d\n%s\n%s\n%s\n' % (os.getpid(), socket.gethostname(), stamp, log_path))
+    if 1 in todo:
+        set_aside_averages(work, s.get('defects'), stamp, log)
     runner = Runner(work, log_path, [warp_env], conda_sh)
     runner.fh.write('\n'.join(log.lines) + '\n')
     t_start = time.time()
@@ -985,6 +989,44 @@ def _step(runner, i):
     runner.say('=' * 78)
     runner.say('STEP %d/8  %s   (%s)' % (i, STEP_NAMES[i - 1], datetime.datetime.now().strftime('%H:%M:%S')))
     runner.say('=' * 78)
+
+
+def frameseries_defects(work):
+    """DefectsPath the existing motion correction used (from one warp_frameseries XML): '' = none, None = no
+    motion correction yet."""
+    d = os.path.join(work, 'warp_frameseries')
+    try:
+        xmls = sorted(f for f in os.listdir(d) if f.endswith('.xml'))
+    except OSError:
+        return None
+    for name in xmls[:1]:
+        try:
+            with open(os.path.join(d, name)) as fh:
+                m = re.search(r'<Param Name="DefectsPath" Value="([^"]*)"', fh.read())
+        except OSError:
+            return None
+        return m.group(1) if m else ''
+    return None
+
+
+def set_aside_averages(work, defects, stamp, say):
+    """Before step 1 with another defect map than the existing motion correction: move warp_frameseries/average
+    to average_before_<stamp>. Tested 2026-12-16 (WarpTools 2): with the old averages there, fs_motion_and_ctf
+    fails on every movie ('Image dimensions don't match those of the defect map'); with them moved away it
+    redoes the movies with the map. Nothing is deleted. Returns the new folder or None."""
+    old = frameseries_defects(work)
+    avg = os.path.join(work, 'warp_frameseries', 'average')
+    if old is None or not os.path.isdir(avg):
+        return None
+    norm = lambda p: os.path.abspath(os.path.expanduser(p)) if p else ''
+    if norm(old) == norm(defects):
+        return None
+    dest = os.path.join(work, 'warp_frameseries', 'average_before_%s' % stamp)
+    os.rename(avg, dest)
+    say('Defect map changed since the motion correction (%s -> %s): moved warp_frameseries/average to %s so that '
+        'WarpTools redoes the movies with the map. Delete that folder after you checked the new tomograms (it is '
+        'as large as the motion-corrected movies).' % (old or 'none', defects or 'none', dest))
+    return dest
 
 
 def _run_steps(s, c, todo, runner, gpus, force_align, allow_failed):

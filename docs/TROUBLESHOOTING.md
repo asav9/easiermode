@@ -50,6 +50,11 @@ about them. Most are checked automatically; this list explains the messages.
   (dry-run shows what it finds), then `--apply`, then `easiermode run` again: it redoes everything from
   motion correction. WarpTools applies the map upside down relative to the TIFF rows (tested 2026-12-16), so
   `defects.mrc` is stored that way; `defects.csv` lists the pixels in TIFF rows.
+- `Image dimensions don't match those of the defect map` from WarpTools `fs_motion_and_ctf`, every movie failed:
+  the motion correction is redone with a defect map while the old averages are still in
+  `warp_frameseries/average/` (tested 2026-12-16). `easiermode recon` moves that folder to
+  `warp_frameseries/average_before_<date>` by itself before step 1 when the defect map changed; delete that folder
+  after checking the new tomograms (it is as large as all motion-corrected movies).
 - Tilt axis: easiermode passes a fixed axis to AreTomo3 (default -84.2 for a Krios + K3; set yours with
   `--tilt-axis`). Without a fixed axis AreTomo3 can choose a different axis per tilt series and distort tomograms.
   Data from another microscope: `init`/`run` stop and ask for `--tilt-axis`. Unknown? Measure it once per
