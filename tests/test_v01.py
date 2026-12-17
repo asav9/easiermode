@@ -296,3 +296,12 @@ def test_link_again_moves_aside_short_series_left_from_an_older_link(tmp_path, c
     assert os.path.isfile(os.path.join(work, 'mdoc_clean_left_out', 'TS_3_ts_003.mrc.mdoc'))
     assert os.path.isfile(os.path.join(work, 'tomostar_left_out', 'TS_3_ts_003.tomostar'))
     assert cli.main(['link', '--config', cfg, '--check']) == 0
+    # its tilt stack and Warp XML from the older run stay; AreTomo, axis and validate no longer count it
+    from easiermode import axis, recon, validate
+    ts_root = os.path.join(work, 'warp_tiltseries')
+    for t in ('TS_1_ts_001', 'TS_3_ts_003'):
+        os.makedirs(os.path.join(ts_root, 'tiltstack', t))
+        open(os.path.join(ts_root, t + '.xml'), 'w').write('<a/>')
+    assert recon._stack_dirs(work) == ['TS_1_ts_001']
+    assert [r['tilt_series'] for r in axis.scan(work, -84.2)] == ['TS_1_ts_001']
+    assert 'TS_3_ts_003' not in [r['tilt_series'] for r in validate.collect(work)]

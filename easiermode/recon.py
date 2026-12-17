@@ -380,11 +380,15 @@ def _frame_ext(work):
 
 
 def _stack_dirs(work):
+    """Tilt-stack folders of the tilt series in mdoc_clean/. A folder whose mdoc is gone (link set it aside, e.g. a
+    series with too few tilts that an older link still took) is left over from an earlier run: not counted."""
     root = os.path.join(work, 'warp_tiltseries', 'tiltstack')
     try:
-        return sorted(d for d in os.listdir(root) if os.path.isdir(os.path.join(root, d)))
+        dirs = sorted(d for d in os.listdir(root) if os.path.isdir(os.path.join(root, d)))
     except OSError:
         return []
+    linked = set(ts_names(work))
+    return [d for d in dirs if d in linked] if linked else dirs
 
 
 def _has(path_dir, suffix):

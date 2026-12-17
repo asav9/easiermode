@@ -138,8 +138,10 @@ def collect(work, tomo_apix=10.0):
     ts_dir = os.path.join(work, 'warp_tiltseries')
     fs_dir = os.path.join(work, 'warp_frameseries')
     rec_dir = os.path.join(ts_dir, 'reconstruction')
-    link = {r['ts']: r for r in (read_report(work) or []) if r.get('status') != 'SKIPPED'}
-    names = sorted(set(link) | {_stem(x) for x in glob.glob(os.path.join(ts_dir, '*.xml'))})
+    report = read_report(work) or []
+    link = {r['ts']: r for r in report if r.get('status') != 'SKIPPED'}
+    skipped = {r['ts'] for r in report if r.get('status') == 'SKIPPED'}   # their XMLs are left from an older run
+    names = sorted((set(link) | {_stem(x) for x in glob.glob(os.path.join(ts_dir, '*.xml'))}) - skipped)
     rec_files = set(os.listdir(rec_dir)) if os.path.isdir(rec_dir) else set()
     tag = '_%.2fApx.mrc' % tomo_apix
     rows = []

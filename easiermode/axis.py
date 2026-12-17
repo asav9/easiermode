@@ -105,13 +105,9 @@ def ts_files(work, ts):
 
 def scan(work, target, tol=2.0):
     """One row per tilt series that has a tiltstack folder. Reads only a few small text files per TS."""
-    root = os.path.join(work, 'warp_tiltseries', 'tiltstack')
-    try:
-        names = sorted(d for d in os.listdir(root) if os.path.isdir(os.path.join(root, d)))
-    except OSError:
-        names = []
+    from .recon import _stack_dirs
     rows = []
-    for ts in names:
+    for ts in _stack_dirs(work):
         aln, xfs = ts_files(work, ts)
         rot = aln_rot(aln)
         rows.append({'tilt_series': ts, 'aretomo_axis': rot, 'xf_angle': xf_angle(xfs[0]) if xfs else None,

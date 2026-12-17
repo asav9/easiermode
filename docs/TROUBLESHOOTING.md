@@ -54,6 +54,8 @@ about them. Most are checked automatically; this list explains the messages.
   linked by an older easiermode is run again: since link.min_tilts (default 10) such series are left out, and older
   versions had written their clean mdocs. easiermode now moves those to `mdoc_clean_left_out/` (and their tomostar
   to `tomostar_left_out/`) with `--apply` instead of stopping; just run the same command again.
+  Their tilt stacks and Warp XMLs from the older run stay on disk but are no longer counted (AreTomo3, the axis
+  check and validate skip them; older versions reported them as "AreTomo failed").
 - `Image dimensions don't match those of the defect map` from WarpTools `fs_motion_and_ctf`, every movie failed:
   the motion correction is redone with a defect map while the old averages are still in
   `warp_frameseries/average/` (tested 2026-12-16). `easiermode recon` moves that folder to
