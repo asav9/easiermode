@@ -95,3 +95,6 @@ Plain one-line explanations for cryo-ET people who are new to programming. Add n
 - **easiermode resume**: reads the progress journal and continues a stopped run after its last finished stage
 - **SIGTERM**: the "please stop" signal; Slurm sends it at the time limit or on `scancel`, shortly before killing the job
 - **user settings (`~/.easiermode/settings.yaml`)**: written once by `easiermode setup`: where your tools are (the raw data folder is given per project); `easiermode init` will not run without it
+- **cryoCARE (`denoise.method: cryocare`)**: a denoising network trained on THIS dataset: it learns from the two half tomograms (odd/even frames), which show the same sample with independent noise, so it removes noise without a pretrained model; about 1 h of GPU once per project
+- **half tomograms (odd/even)**: two tomograms made from the odd and from the even movie frames of every tilt; same sample, independent noise; used for noise2noise training and for measuring resolution (FRC)
+- **FRC (Fourier ring correlation)**: how well the two half tomograms agree at each spatial frequency; where it drops, the data holds no more detail (e.g. about 35 A for thick lamellae)

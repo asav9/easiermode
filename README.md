@@ -116,7 +116,7 @@ easiermode run --src <raw data folder> --work <working folder> --apix 0.925 --do
 | Option | Default | What it does |
 |---|---|---|
 | `--thickness <A>` | 3000 | tomogram thickness (e.g. 2000 for a thin lamella, 5000 for a thick sample). Lamella pretilt is not corrected, so a lamella lies tilted and needs extra room: check an XZ slice |
-| `--denoise iso` | off | denoise after the reconstruction: `iso` (distilled from IsoNet2, fills the missing wedge; recommended), `ddw` (distilled from DeepDeWedge, also fills the wedge) or `n2n` (noise2noise, denoising only) |
+| `--denoise iso` | off | denoise after the reconstruction: `iso` (distilled from IsoNet2, fills the missing wedge; recommended), `ddw` (distilled from DeepDeWedge, also fills the wedge), `n2n` (noise2noise, denoising only) or `cryocare` (cryoCARE trained on this dataset's half tomograms: about 1 h of GPU once, sharper on thick samples; needs the cryoCARE env, `scripts/install_cryocare.sh`) |
 | `--missalignment pretrained` | off | better tilt-series alignment with MissAlignment (+ about 3 min per tilt series) |
 | `--segment membrane,ribosome` | off | segment these easymode features after the reconstruction |
 | `--tilt-axis <deg>` | -84.2 (Krios + K3) | needed for data from another microscope or camera: ask your facility, or use `--tilt-axis measure` (AreTomo3 measures it on a few tilt series, prints it and stops; then run again with that value). `init`/`run` stop and ask for it when the mdocs look like another microscope |
@@ -140,6 +140,7 @@ easiermode status --config <working folder>/easiermode.yaml
 |---|---|
 | `warp_tiltseries/reconstruction/` | the tomograms (`<tilt series>_10.00Apx.mrc`) |
 | `denoised_iso/` | denoised tomograms (with `--denoise iso`) |
+| `cryocare/` | with `--denoise cryocare`: the trained model (`model/cryocare.tar.gz`, reused by later runs), its settings and logs |
 | `segmented/` | segmentations (with `--segment`) |
 | `validation/report.html` | a report per tilt series; `validation/pass_list.txt` lists the ones that passed every check |
 | `easiermode_recon_<time>.log` | the full log of each run |
@@ -161,6 +162,17 @@ run and redoes only what the change needs:
 
 Earlier denoised tomograms are kept: when the tomograms were remade, the new ones go to `denoised_iso_2/`,
 then `_3`, ..., so you can compare. Without `--apply`, `run` only says what it would redo.
+
+### Step 8. Denoise or segment tomograms you already have
+
+```bash
+easiermode post --config <working folder>/easiermode.yaml --denoise --method cryocare --apply
+```
+
+`post` works on the finished tomograms only (validate, denoise, segment); the reconstruction is not touched.
+Use it to try another denoising method (`--method iso|ddw|n2n|cryocare`, each into its own `denoised_<method>/`),
+a few tilt series only (`--ts TS_14_ts_001 TS_11_ts_001`), or segmentation (`--segment`). On an HPC cluster:
+`easiermode sbatch post --config <working folder>/easiermode.yaml --apply` writes the job script to submit.
 
 ## On an HPC cluster
 
@@ -194,7 +206,7 @@ per tilt series of about 35 tilts, 300 nm thick:
 | `warp_tiltseries/reconstruction/*.mrc` | ~0.5 GB | **Keep.** Your tomograms. |
 | `warp_tiltseries/*.xml`, `easiermode.yaml`, the logs, `mdoc_clean/`, `raw_frames/`, `tomostar/` | small | **Keep.** The record of how everything was made (`raw_frames/` holds only links). |
 | `warp_tiltseries/tiltstack/<TS>/<TS>.st` and `<TS>_Vol.mrc` | ~4 GB | When the tomograms are final. Keep the `.aln` file and the `_Imod/` folder next to them. Only a run that aligns again (`--apix`, `--dose`, `--gain`, `--tilt-axis` changed) needs them, and then remakes them by itself (about 20 s per tilt series). |
-| `warp_tiltseries/reconstruction/even/` and `odd/` | ~1 GB | Half tomograms. easiermode's denoising does not use them (all three methods denoise the full tomogram); keep them only for your own denoiser training or other tools. |
+| `warp_tiltseries/reconstruction/even/` and `odd/` | ~1 GB | Half tomograms. Needed by `--denoise cryocare` (it trains on them) and for your own denoiser training; the easymode methods (iso, ddw, n2n) denoise the full tomogram. |
 | `missalignment_old_<time>/`, `warp_tiltseries/xml_before_missalignment_<time>/` | small to medium | Backups that easiermode made before a newer run; delete when you are happy with the new results. |
 | `denoised_iso_2/`, `_3/`, ... | ~1 GB | Earlier denoised versions you kept for comparison; delete the ones you do not need. |
 
@@ -234,7 +246,14 @@ rm -r <easiermode>                     # the folder you cloned, with its tools/ 
 
 ## All commands
 
-`easiermode run` does all of these in order; you need them only to do one part by hand.
+Two commands are all most people need:
+
+| Main command | What it does |
+|---|---|
+| `run` | everything from the raw data: settings, links, gain, reconstruction, validation, then denoise/segment if asked; run it again after a change and it redoes only what the change needs |
+| `post` | on tomograms that exist: validate, denoise (`--method` iso, ddw, n2n or cryocare), segment |
+
+The other commands are the parts of `run`; you need them only to do one part by hand.
 
 | Command | What it does |
 |---|---|
@@ -247,7 +266,6 @@ rm -r <easiermode>                     # the folder you cloned, with its tools/ 
 | `recon` | the reconstruction: motion/CTF, alignment, MissAlignment, tomograms, then validate/denoise/segment (`--steps 00011111` to start at a given step) |
 | `resume` | continues a stopped reconstruction |
 | `axis` | checks for tilt series recorded 180 degrees rotated, and fixes them; `--measure`: measures an unknown tilt axis with AreTomo3 |
-| `post` | validate, denoise and segment existing tomograms |
 | `validate` | the validation report |
 | `status` | progress of a project (`--tools`: checks the tools and GPUs too) |
 | `sbatch` | writes Slurm job scripts (`recon`, `post`, `resume`) for you to submit |

@@ -76,7 +76,7 @@ def easiermode_exe():
     return exe if os.path.isfile(exe) else sys.executable + ' -m easiermode.cli'
 
 
-def job_command(job, cfg_path, steps=None, denoise=None, segment=None):
+def job_command(job, cfg_path, steps=None, denoise=None, segment=None, method=None):
     parts = [easiermode_exe(), job, '--config', shlex.quote(cfg_path)]
     if job == 'resume':
         return ' '.join(parts + ['--apply'])
@@ -86,6 +86,8 @@ def job_command(job, cfg_path, steps=None, denoise=None, segment=None):
         parts.append('--denoise' if denoise else '--no-denoise')
     if segment is not None:
         parts.append('--segment' if segment else '--no-segment')
+    if job == 'post' and method:
+        parts += ['--method', method]
     return ' '.join(parts + ['--apply'])
 
 
@@ -149,7 +151,7 @@ def chain_text(first, resume, n, stamp):
     return '\n'.join(lines)
 
 
-def run_sbatch(cfg, job='recon', apply=False, steps='11111111', denoise=None, segment=None, chain=1):
+def run_sbatch(cfg, job='recon', apply=False, steps='11111111', denoise=None, segment=None, chain=1, method=None):
     """Print (dry-run) or write (--apply) <work>/slurm/easiermode_<job>_<time>.sbatch. Never submits.
     chain > 1: also a resume script and a submit script for a chain of jobs."""
     log = Log()
@@ -180,7 +182,9 @@ def run_sbatch(cfg, job='recon', apply=False, steps='11111111', denoise=None, se
         int(sl['cpus'])
     except (TypeError, ValueError):
         problems.append('slurm.cpus must be a number')
-    command = job_command(job, cfg_path, steps if job == 'recon' else None, denoise, segment)
+    if method and job != 'post':
+        problems.append('--method is for sbatch post only (for recon, set denoise.method in easiermode.yaml)')
+    command = job_command(job, cfg_path, steps if job == 'recon' else None, denoise, segment, method)
     text = script_text(cfg, job, sl, command, stamp)
     log('')
     log('Job script:')

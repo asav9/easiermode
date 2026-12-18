@@ -6,7 +6,7 @@
 #SBATCH --time=04:00:00
 #SBATCH --output=easiermode_install_%j.out
 #
-# easiermode tool install (a lab's shared install, or anybody's own): WarpTools, easymode, AreTomo3, MissAlignment in ONE fresh folder,
+# easiermode tool install (a lab's shared install, or anybody's own): WarpTools, easymode, AreTomo3, MissAlignment, cryoCARE in ONE fresh folder,
 # the versions tested end to end on the workstation (USER_GUIDE.md 3c). Workstation or HPC.
 #
 # Dry-run by default (prints the plan, changes nothing). Real install only with --apply.
@@ -27,12 +27,12 @@
 # If the install folder exists already (an earlier, maybe unfinished install), --apply asks whether to delete it
 # and install again; nothing else is ever deleted. Old envs elsewhere are left as they are.
 # On an error it stops, says which step failed and prints the last 40 lines of that step's log.
-# Needs about 35 GB disk, 30-60 min, a GPU driver >= 570 on the nodes that run the tools.
+# Needs about 40 GB disk, 30-60 min, a GPU driver >= 570 on the nodes that run the tools.
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Van Andel Institute. Free software under the GNU GPL v3 or later: see LICENSE and NOTICE.md.
 set -Eeuo pipefail   # -E: the error report below also covers failures inside shell functions (conda)
 
-SCRIPT_VERSION=0.3.0
+SCRIPT_VERSION=0.4.0
 ROOT=
 CONDA_SH=
 REPO="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
@@ -110,7 +110,7 @@ else echo "   STOP  not a easiermode repo: $REPO"; ok=0; fi
 if curl -sS -m 20 -o /dev/null https://conda.anaconda.org; then echo "   OK    internet (conda.anaconda.org)"
 else echo "   STOP  no internet from $(hostname -s); run it where downloads work (e.g. the submit node)"; ok=0; fi
 free_gb=$(df -P -BG "$(dirname "$ROOT")" 2>/dev/null | awk 'NR==2{gsub("G","",$4); print $4}')
-echo "   info  free disk where root goes: ${free_gb:-?} GB (needs about 35 GB)"
+echo "   info  free disk where root goes: ${free_gb:-?} GB (needs about 40 GB)"
 drv=
 command -v nvidia-smi >/dev/null 2>&1 && drv=$(nvidia-smi --query-gpu=driver_version --format=csv,noheader 2>/dev/null | head -1 || true)
 if [ -n "$drv" ]; then
@@ -140,6 +140,7 @@ echo "   1. envs/warp            warp $WARP_VER (CUDA 12.9 build)             ~1
 echo "   2. envs/easymode        easymode $EM_VER, TensorFlow $TF_VER            ~5 GB"
 echo "   3. AreTomo3/            AreTomo3 2.2.2 binary + its libraries (CUDA 12.8 runtime, cuFFT, libtiff...) + wrapper  ~0.3 GB"
 [ $MA = 1 ] && echo "   4. envs/miss-alignment  miss-alignment $MA_VER, torch $TORCH_VER, torch-projectors cu129  ~11 GB (+ pretrained models ~30 MB in <repo>/models)"
+echo "   4b. envs/cryocare       cryoCARE 0.2.2, TensorFlow $TF_VER (denoise.method: cryocare)  ~5 GB"
 echo "   5. VERSIONS.txt, logs/  (what was installed, full install logs)"
 echo "   Then (by hand, see the end): easiermode setup per user, easiermode wrapper patch once, chmod read-only."
 if [ $APPLY = 0 ]; then echo; echo "Dry-run only. Nothing changed. Run again with --apply to install."; exit 0; fi
@@ -252,6 +253,9 @@ else
   step "4/5 miss-alignment skipped (--no-missalignment)"
 fi
 
+step "4b/5 cryoCARE" "$L/cryocare.log"
+bash "$REPO/scripts/install_cryocare.sh" --root "$ROOT" --conda "$CONDA_SH" --apply
+
 step "5/5 VERSIONS.txt"
 OVR=
 [ -n "${CONDA_OVERRIDE_CUDA+x}" ] && OVR=" (CONDA_OVERRIDE_CUDA=$CONDA_OVERRIDE_CUDA)"
@@ -261,6 +265,7 @@ OVR=
   echo "easymode        $("$E/easymode/bin/pip" show easymode | awk '/^Version/{print $2}')  (tensorflow $TF_VER)"
   echo "AreTomo3        2.2.2 (07-11-2025)"
   [ $MA = 1 ] && echo "miss-alignment  $("$E/miss-alignment/bin/pip" show miss-alignment | awk '/^Version/{print $2}')  (torch $TORCH_VER)"
+  echo "cryoCARE        $("$E/cryocare/bin/pip" show cryoCARE | awk '/^Version/{print $2}')  (tensorflow $TF_VER)"
   echo "envs: easymode=$E/easymode warp=$E/warp missalignment=$E/miss-alignment aretomo3=$ROOT/AreTomo3/AreTomo3"
 } > "$ROOT/VERSIONS.txt"
 trap - ERR INT

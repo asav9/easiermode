@@ -129,7 +129,7 @@ Each dataset (project):
 | hot camera pixels | automatic, do not ask | `acquisition.defects: auto`: recon finds hot/dead camera pixels in 40 movies at step 1 and gives WarpTools a defect map (`gain/defects.mrc`); without it a hot pixel makes a line of bright dots in every tomogram slice |
 | scope | test / all / test then all | see the choices below |
 | MissAlignment | off / pretrained / train | see the choices below |
-| denoise | off / iso / ddw / n2n | see the choices below |
+| denoise | off / iso / ddw / n2n / cryocare | see the choices below |
 | segment | off / membrane, ribosome, ... | see the choices below |
 | output folders | default | only if wanted: other folders for denoised / segmented |
 | run on the GPU | yes | cost in section 4 |
@@ -159,6 +159,13 @@ Denoise (on the finished tomograms; about 3 min per tomogram with tta 4; easymod
   along z). Good for viewing and for segmentation.
 - `ddw`: distilled DeepDeWedge model; also fills the missing wedge. An alternative to `iso`; compare if unsure.
 - `n2n`: noise2noise from the odd/even half maps; removes noise only (no wedge filling), stays closest to the data.
+- `cryocare`: cryoCARE, a noise2noise network TRAINED on this dataset's odd/even half tomograms (up to 5 tilt
+  series), then used on all. Removes noise only (no wedge filling). About 1 h of GPU once per project for the
+  training, then about 2-3 min per tomogram; later runs reuse the model. Clearly sharper than the pretrained
+  methods on thick brain lamellae (test, 2026-12). Needs the cryoCARE env (scripts/install_cryocare.sh,
+  part of a new install_tools.sh install) and `recon.halfmaps: true` (the default). To train on the tilt series
+  that show what you care about (e.g. myelin), list them in easiermode.yaml on one line:
+  `cryocare_train: [TS_6_ts_004, TS_6_ts_008]` under `denoise:`; a changed list trains a new model.
 Denoised maps are for viewing, picking and segmentation; do subtomogram averaging on the raw tomograms.
 
 Segment (on the tomograms; about 1-3 min per tomogram per feature; pretrained easymode networks; writes one 3D
@@ -340,7 +347,7 @@ check it. If the gain changed DURING the dataset, the warning says so: split it 
 folders) with `--keep` and `--gain`.
 ```bash
 easiermode run --src <raw> --work <work> --apix <apix> --dose <dose> --tilt-axis <-84.2|deg|measure> --thickness <A, default 3000> \
-     --missalignment <off|pretrained|train> --denoise <off|iso|ddw|n2n> --segment <membrane,ribosome> --apply
+     --missalignment <off|pretrained|train> --denoise <off|iso|ddw|n2n|cryocare> --segment <membrane,ribosome> --apply
 ```
 Where it runs:
 - **Workstation, or an HPC interactive GPU session** (`salloc` / `srun --pty` or an HPC-provided desktop session on a GPU
@@ -453,9 +460,13 @@ reused, and MissAlignment continues after its last finished iteration.
 **Scope "test then all":** when the test ends with exit code 0, run `easiermode run` again with a new working folder
 (e.g. `<work>_all`) and without `--keep`.
 
+**Two main commands:** `easiermode run` (everything from the raw data; again after a change) and `easiermode post`
+(validate, denoise, segment on the tomograms that exist; the reconstruction is not touched).
 **Later:** denoise or segment again on existing tomograms: `easiermode post --config $P --apply` (workstation) or
-`easiermode sbatch post --config $P --apply` and `sbatch` the file (HPC). One tilt series or another
-denoise method: `easiermode post --config $P --denoise --method n2n --ts TS_14_ts_001 --apply` (output in
+`easiermode sbatch post --config $P --apply` and `sbatch` the file (HPC; `--method cryocare` etc. as in post).
+Another denoise method, e.g. cryoCARE trained on this dataset: `easiermode post --config $P --denoise --method
+cryocare --apply` (output in `<work>/denoised_cryocare/`). One tilt series:
+`easiermode post --config $P --denoise --method n2n --ts TS_14_ts_001 --apply` (output in
 `<work>/denoised_n2n/`); several: `--ts TS_14_ts_001 TS_11_ts_001`; the N best of the validation report (the list
 `easiermode status` shows): `--best 5`. Restart from a step by hand:
 `--steps 00011111` (from AreTomo3), see `easiermode recon --help` (normally `easiermode resume` chooses for you).

@@ -68,10 +68,12 @@ recon:                        # easiermode recon (WarpTools + AreTomo3)
 
 denoise:                      # after recon (also: easiermode post); GPU, about 3 min per tomogram with tta 4
   enabled: {dn_on}              # true = easiermode recon --apply also denoises; easiermode init --denoise
-  method: {dn_method}                 # iso (IsoNet2, fills the missing wedge) | ddw (DeepDeWedge) | n2n (needs halfmaps)
+  method: {dn_method}                 # iso (IsoNet2, fills the missing wedge) | ddw (DeepDeWedge) | n2n (needs halfmaps) | cryocare (trained here, needs halfmaps)
   output: {dn_out}                # null = denoised_<method>/ in the work folder (default); easiermode init --denoise-out
   overwrite: false            # false = tomograms already denoised are kept (resume after a stop)
   tta: 4                      # test-time augmentation 1-16 (easymode default 1; 4 = smoother, about 3x the time)
+  cryocare_train: null        # cryocare only: tilt series to train on, ONE line, e.g. [TS_6_ts_004, TS_6_ts_008] (those with
+                              #   the structure you care about); null = up to 5 from validation/pass_list.txt
 
 segment:                      # after denoise; GPU, about 1-3 min per tomogram per feature
   enabled: {sg_on}              # true = easiermode recon --apply also segments; easiermode init --segment
@@ -132,7 +134,7 @@ def render_template(name, src, work, raw_root, site, envs, ma_models=DEFAULT_MA_
                     ma_mode=DEFAULT_MA_MODE,
                     apix=None, dose=None, gain_ref=None, tilt_axis=DEFAULT_TILT_AXIS, keep=None, thickness=DEFAULT_THICKNESS,
                     denoise=None, segment=None, denoise_out=None, segment_out=None):
-    """denoise: None/'off' or a method (iso, ddw, n2n); segment: None or a list of easymode features.
+    """denoise: None/'off' or a method (iso, ddw, n2n, cryocare); segment: None or a list of easymode features.
     denoise_out / segment_out: None = default folders in the work folder, else an absolute path."""
     dn_on = bool(denoise) and denoise != 'off'
     return TEMPLATE.format(version=__version__, date=date, site=site, name=name, src=src, work=work,

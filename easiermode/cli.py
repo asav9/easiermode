@@ -154,7 +154,7 @@ def cmd_sbatch(args):
     from .slurm import run_sbatch
     return run_sbatch(_load(args), job=args.job, apply=args.apply, steps=args.steps, chain=args.chain,
                       denoise=args.denoise,
-                      segment=args.segment)
+                      segment=args.segment, method=args.method)
 
 
 def cmd_wrapper(args):
@@ -247,8 +247,9 @@ def build_parser():
     s.add_argument('--gain', default=None, help='gain reference file (.dm4/.mrc/.tif); default: found automatically in the raw '
                         'folder or its parent (several: the one in use when the data was collected, by date); none = no gain')
     s.add_argument('--keep', default=None, help='text file with tilt-series names: link only these (e.g. a 2-TS test)')
-    s.add_argument('--denoise', default=None, choices=['off', 'iso', 'ddw', 'n2n'],
-                   help='denoise after recon: iso (IsoNet2-like, fills missing wedge), ddw, n2n, or off (default)')
+    s.add_argument('--denoise', default=None, choices=['off', 'iso', 'ddw', 'n2n', 'cryocare'],
+                   help='denoise after recon: iso (IsoNet2-like, fills missing wedge), ddw, n2n, cryocare (trained on this dataset), '
+                        'or off (default)')
     s.add_argument('--segment', default=None,
                    help='easymode features to segment after recon, comma separated (e.g. membrane,ribosome), or off')
     s.add_argument('--denoise-out', default=None,
@@ -281,8 +282,9 @@ def build_parser():
     s.add_argument('--gain', default=None, help='gain reference file (.dm4/.mrc/.tif); default: found automatically in the raw '
                         'folder or its parent (several: the one in use when the data was collected, by date); none = no gain')
     s.add_argument('--keep', default=None, help='text file with tilt-series names: link only these (e.g. a 2-TS test)')
-    s.add_argument('--denoise', default=None, choices=['off', 'iso', 'ddw', 'n2n'],
-                   help='denoise after recon: iso (IsoNet2-like, fills missing wedge), ddw, n2n, or off (default)')
+    s.add_argument('--denoise', default=None, choices=['off', 'iso', 'ddw', 'n2n', 'cryocare'],
+                   help='denoise after recon: iso (IsoNet2-like, fills missing wedge), ddw, n2n, cryocare (trained on this dataset), '
+                        'or off (default)')
     s.add_argument('--segment', default=None,
                    help='easymode features to segment after recon, comma separated (e.g. membrane,ribosome), or off')
     s.add_argument('--denoise-out', default=None,
@@ -362,7 +364,7 @@ def build_parser():
                                     '(GPU; dry-run unless --apply)')
     s.add_argument('--config', default=None, help='path to easiermode.yaml (default: ./easiermode.yaml)')
     _add_post_switches(s)
-    s.add_argument('--method', choices=['n2n', 'ddw', 'iso'], default=None,
+    s.add_argument('--method', choices=['n2n', 'ddw', 'iso', 'cryocare'], default=None,
                    help='denoise method for this run (default: denoise.method in the config); output goes to '
                         '<work>/denoised_<method>/')
     s.add_argument('--ts', nargs='+', default=None,
@@ -406,6 +408,8 @@ def build_parser():
                         '`easiermode resume` and start only if the job before did not finish (time limit, node '
                         'failure); one command submits them all')
     _add_post_switches(s)
+    s.add_argument('--method', choices=['n2n', 'ddw', 'iso', 'cryocare'], default=None,
+                   help='post only: denoise method for the job (default: denoise.method in the config)')
     s.add_argument('--apply', action='store_true', help='write <work>/slurm/easiermode_<job>_<time>.sbatch')
     s.set_defaults(func=cmd_sbatch)
 

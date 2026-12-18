@@ -7,7 +7,8 @@ Switched on/off in easiermode.yaml (denoise.enabled, segment.enabled) or on the 
 right after a successful reconstruction; `easiermode post` runs them alone on existing tomograms.
 
   validate   light: reads Warp XML/log files, writes <work>/validation/ (always after recon)
-  denoise    GPU: easymode denoise --method n2n|ddw|iso -> <work>/denoised_<method>/
+  denoise    GPU: easymode denoise --method n2n|ddw|iso -> <work>/denoised_<method>/, or cryocare: a network
+             trained on this dataset first (easiermode/cryocare.py, its own env) -> <work>/denoised_cryocare/
   segment    GPU: easymode segment <features> on raw or denoised tomograms -> <work>/segmented/
 
 easymode skips tomograms that already have an output file (unless overwrite: true), so a stopped
@@ -21,12 +22,14 @@ import os
 import shlex
 import time
 
+from . import cryocare
 from .common import Log
 from .tools import list_gpus, resolve_env
 
-DENOISE_METHODS = ('n2n', 'ddw', 'iso')
+DENOISE_METHODS = ('n2n', 'ddw', 'iso', 'cryocare')
 SEGMENT_INPUTS = ('raw', 'denoised')
-DENOISE_DEFAULTS = {'enabled': False, 'method': 'iso', 'output': None, 'overwrite': False, 'tta': 4}
+DENOISE_DEFAULTS = {'enabled': False, 'method': 'iso', 'output': None, 'overwrite': False, 'tta': 4,
+                    'cryocare_train': None}
 SEGMENT_DEFAULTS = {'enabled': False, 'features': ['membrane'], 'input': 'raw', 'output': 'segmented',
                     'tta': 2, 'overwrite': False}
 
@@ -94,6 +97,10 @@ def post_settings(cfg, denoise=None, segment=None, method=None, ts=None):
         raise PostError('denoise.method is %r; use one of: %s' % (d['method'], ', '.join(DENOISE_METHODS)))
     d['output'] = d['output'] or 'denoised_%s' % d['method']
     d['overwrite'] = _bool(d['overwrite'], 'denoise.overwrite')
+    ct = d['cryocare_train']
+    if isinstance(ct, str):
+        ct = [] if ct.strip().lower() in ('', 'auto', 'none', 'null') else ct.replace(',', ' ').split()
+    d['cryocare_train'] = [str(x).strip() for x in (ct or []) if str(x).strip()] or None
     d['tta'] = int(d['tta'])
     if not 1 <= d['tta'] <= 16:
         raise PostError('denoise.tta is %s; use 1-16' % d['tta'])
@@ -179,8 +186,15 @@ def plan(cfg, log, denoise=None, segment=None, after_recon=False, gpu_check=True
     p['em_env'] = resolve_env(envs.get('easymode'))
     p['warp_env'] = resolve_env(envs.get('warp'))
     need_gpu = p['denoise']['enabled'] or p['segment']['enabled']
-    if need_gpu and not p['em_env']:
+    is_cc = p['denoise']['enabled'] and p['denoise']['method'] == 'cryocare'
+    need_em = (p['denoise']['enabled'] and not is_cc) or p['segment']['enabled']
+    if need_em and not p['em_env']:
         problems.append('easymode env not found: %s' % envs.get('easymode'))
+    if is_cc:
+        p['cc_env'], asked = cryocare.find_env(cfg, resolve_env)
+        if not p['cc_env']:
+            problems.append('cryoCARE env not found (%s, with cryoCARE_train.py in bin/): install it with '
+                            'scripts/install_cryocare.sh, or set envs.cryocare in easiermode.yaml' % asked)
     if need_gpu and not p['gpu_list'] and gpu_check:
         problems.append('no GPU found (nvidia-smi -L)')
     n_raw = _count(work, p['raw_dir'], p['patterns'])
@@ -199,7 +213,42 @@ def plan(cfg, log, denoise=None, segment=None, after_recon=False, gpu_check=True
     log('After reconstruction (optional stages, switch in easiermode.yaml or with --denoise/--segment):')
     log('    [validate  RUN ] easiermode validate --apply   (light; writes %s/validation/)' % work)
     d = p['denoise']
-    if d['enabled']:
+    if is_cc:
+        names, missing = cryocare.tomograms(work, p['raw_dir'], p['patterns'])
+        if not after_recon and names and len(missing) == len(names):
+            problems.append('cryocare needs the odd/even half tomograms (warp_tiltseries/reconstruction/even, odd) '
+                            'and there are none: set recon.halfmaps: true and run step 8 again')
+        elif missing:
+            warnings.append('%d tomograms have no odd/even halves and are not denoised by cryocare: %s'
+                            % (len(missing), ', '.join(missing[:5]) + (' ...' if len(missing) > 5 else '')))
+        state, trained_on = cryocare.model_state(work, p['raw_dir'])
+        ok = [n for n in names if n not in missing]
+        chosen = d['cryocare_train']
+        if chosen:
+            files, not_found = cryocare.chosen_files(ok, chosen)
+            if not_found and not after_recon:
+                problems.append('denoise.cryocare_train names tilt series without a tomogram with odd/even halves '
+                                '(check the names; they look like TS_6_ts_004): %s' % ', '.join(not_found))
+            if state == 'ok' and sorted(files) != sorted(trained_on):
+                state = 'other'
+        if state == 'ok':
+            log('    [denoise   RUN ] cryoCARE with the model trained before (%s, on %d tilt series)'
+                % (cryocare.model_path(work), len(trained_on)))
+        else:
+            tn, note = cryocare.train_set(ok, cryocare.read_pass_list(work), chosen) if ok else ([], '')
+            log('    [denoise   RUN ] cryoCARE: train a model on %s (%s)' % (
+                '%d tilt series (%s; validate runs first and may change this): %s' % (
+                    len(tn), note, ', '.join(n.rsplit('_', 1)[0] for n in tn)) if tn
+                else 'the tomograms that recon makes', {'stale': 'the old model is older than its tomograms',
+                                                         'other': 'denoise.cryocare_train changed'}.get(
+                    state, 'about 1 h, once per project')))
+        log('                     then denoise -> %s/, %s; files in %s/%s/' % (
+            d['output'], 'existing files overwritten' if d['overwrite'] else 'existing files kept',
+            work, cryocare.DIR))
+        n_done = _count(work, d['output'], p['patterns'])
+        if n_done and not d['overwrite']:
+            warnings.append('%d tomograms already in %s/ are kept and not redone' % (n_done, d['output']))
+    elif d['enabled']:
         for x in p['patterns']:
             log('    [denoise   RUN ] %s' % denoise_command(p, gpus, x))
         log('                     method %s, output %s/, %s' % (
@@ -221,8 +270,12 @@ def plan(cfg, log, denoise=None, segment=None, after_recon=False, gpu_check=True
     else:
         log('    [segment   skip] (segment.enabled: false)')
     if need_gpu:
-        log('    cost: GPU %s; about 3 min per tomogram for denoise (tta 4) and about 1-3 min per tomogram per feature for '
-            'segment (%d tomograms now)' % (gpus, n_raw))
+        if is_cc:
+            log('    cost: GPU %s; cryoCARE about 1 h training (if needed, on GPU %s) + about 2-3 min per tomogram; '
+                'segment about 1-3 min per tomogram per feature (%d tomograms now)' % (gpus, gpus[0], n_raw))
+        else:
+            log('    cost: GPU %s; about 3 min per tomogram for denoise (tta 4) and about 1-3 min per tomogram per '
+                'feature for segment (%d tomograms now)' % (gpus, n_raw))
     return p, problems, warnings
 
 
@@ -240,16 +293,35 @@ def run_stages(cfg, p, log_path):
         print('WARNING: validate ended with code %s (the tomograms are not affected; continuing)' % rc_val)
     if not (p['denoise']['enabled'] or p['segment']['enabled']):
         return 0
-    conda_sh = conda_sh_for(p['em_env'])
+    is_cc = p['denoise']['enabled'] and p['denoise']['method'] == 'cryocare'
+    first_env = p['cc_env'] if is_cc else p['em_env']
+    conda_sh = conda_sh_for(first_env)
     if not conda_sh:
-        print('ERROR: conda.sh not found for env %s' % p['em_env'])
+        print('ERROR: conda.sh not found for env %s' % first_env)
         return 1
-    runner = Runner(work, log_path, [p['em_env']], conda_sh)
+    runner = Runner(work, log_path, [p['em_env'] or first_env], conda_sh)
     runner.env = clean_env([p['warp_env']])
     gpus = p['gpu_list']
     rc = 0
     try:
-        if p['denoise']['enabled']:
+        if is_cc:
+            runner.say('')
+            runner.say('==== denoise: cryoCARE (cryocare env only, warp env removed from PATH) ====')
+            d = p['denoise']
+            if not d['overwrite']:
+                d['output'] = fresh_output(work, d['asked_output'], p['raw_dir'], p['patterns'])
+            cc = Runner(work, log_path, [p['cc_env']], conda_sh)
+            cc.env = runner.env
+            try:
+                code = cryocare.run(p, cc, (gpus or [0])[0])
+            finally:
+                cc.close()
+            n = _count(work, d['output'], p['patterns'])
+            runner.say('denoised tomograms in %s/: %d' % (d['output'], n))
+            if code or n == 0:
+                runner.say('ERROR: denoise failed (exit %d); segment is not started.' % code)
+                return 1
+        elif p['denoise']['enabled']:
             runner.say('')
             runner.say('==== denoise (easymode env only, warp env removed from PATH) ====')
             d = p['denoise']
