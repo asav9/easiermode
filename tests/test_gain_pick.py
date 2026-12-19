@@ -83,3 +83,23 @@ def test_init_prints_the_gain_warning(tmp_path, capsys):
     assert cli.main(['init', '--src', raw, '--work', work, '--apix', '0.925', '--dose', '3.7']) == 0
     out = capsys.readouterr().out
     assert out.count('WARN: gain:') == 2                              # under [3] and again before RESULT
+
+
+def test_a_montage_whose_name_contains_gain_is_not_a_gain_reference(tmp_path):
+    import mrcfile
+    import numpy as np
+    raw = str(tmp_path / 'raw')
+    os.makedirs(raw)
+    _mdoc(os.path.join(raw, 'TS_1_ts_001.mrc.mdoc'), '18-Nov-2026  15:30:00')
+    ours = _gain(raw, 'SuperCDSRef_TS_1_ts_001_-0.0_Nov18_15.23.07.dm4')
+    montage = os.path.join(raw, 'full_again.mrc')                 # SerialEM atlas: "again" contains "gain"
+    mrcfile.new(montage, data=np.zeros((4, 8, 8), np.float32)).close()
+    open(montage + '.mdoc', 'w').write('PieceCoordinates = 0 0 0\n')
+    stack = os.path.join(raw, 'gain_stack.mrc')                   # several images, no mdoc
+    mrcfile.new(stack, data=np.zeros((3, 8, 8), np.float32)).close()
+    single = os.path.join(tmp_path, 'single_gain.mrc')
+    mrcfile.new(single, data=np.zeros((1, 8, 8), np.float32)).close()
+    g, note, warns = find_gain(raw)
+    assert g == ours and not warns
+    from easiermode.gain import find_reference
+    assert find_reference(str(tmp_path)) == [single]              # a one-image gain .mrc is still found

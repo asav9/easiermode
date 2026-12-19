@@ -81,12 +81,28 @@ def read_image(path):
     return a
 
 
+def _not_a_gain(path):
+    """True for images that only match a pattern by name, such as a SerialEM montage called full_again.mrc:
+    SerialEM writes an .mdoc next to every image it acquires (never next to a gain reference), and a gain
+    reference .mrc holds one image (a montage or stack holds many). Only the header is read."""
+    if os.path.isfile(path + '.mdoc'):
+        return True
+    if path.lower().endswith('.mrc'):
+        try:
+            import mrcfile
+            with mrcfile.open(path, header_only=True, permissive=True) as m:
+                return int(m.header.nz) > 1
+        except Exception:               # unreadable header: keep it, easiermode gain reports the problem
+            return False
+    return False
+
+
 def find_reference(src):
     """Gain reference candidates in the top level of src (one listing, no recursive scan)."""
     hits = []
     for pat in REF_PATTERNS:
         for p in sorted(glob.glob(os.path.join(src, pat))):
-            if p not in hits:
+            if p not in hits and not _not_a_gain(p):
                 hits.append(p)
     return hits
 
