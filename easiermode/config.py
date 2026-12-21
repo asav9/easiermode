@@ -68,7 +68,7 @@ recon:                        # easiermode recon (WarpTools + AreTomo3)
 
 denoise:                      # after recon (also: easiermode post); GPU, about 3 min per tomogram with tta 4
   enabled: {dn_on}              # true = easiermode recon --apply also denoises; easiermode init --denoise
-  method: {dn_method}                 # iso (IsoNet2, fills the missing wedge) | ddw (DeepDeWedge) | n2n (needs halfmaps) | cryocare (trained here, needs halfmaps) | icecream (trained here, fills the wedge, slow)
+  method: {dn_method}                 # iso (IsoNet2, fills the missing wedge) | ddw (DeepDeWedge) | n2n (needs halfmaps) | cryocare (trained here, needs halfmaps) | icecream (trained here, fills the wedge, slow) | cryocare_icecream (IceCream on cryoCARE halves)
   output: {dn_out}                # null = denoised_<method>/ in the work folder (default); easiermode init --denoise-out
   overwrite: false            # false = tomograms already denoised are kept (resume after a stop)
   tta: 4                      # test-time augmentation 1-16 (easymode default 1; 4 = smoother, about 3x the time)

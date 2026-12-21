@@ -19,14 +19,21 @@ import threading
 
 from . import config as cfgmod
 
-DENOISE = ('off', 'cryocare', 'icecream', 'iso', 'ddw', 'n2n')
+DENOISE = ('off', 'cryocare', 'icecream', 'cryocare_icecream', 'iso', 'ddw', 'n2n')
 DENOISE_HELP = {'off': 'no denoising',
                 'cryocare': 'trained on this dataset; removes only noise (best for measuring)',
                 'icecream': 'trained here; also fills the missing wedge, smoother (good for segmenting myelin); slow',
+                'cryocare_icecream': 'cryoCARE, then IceCream on its halves: cleanest myelin, removes the most signal; '
+                                     'slowest',
                 'iso': 'IsoNet2-like, pretrained; fills the missing wedge',
                 'ddw': 'DeepDeWedge, pretrained',
                 'n2n': 'noise2noise, pretrained (needs half maps)'}
 MISSALIGN = ('off', 'pretrained')
+# easymode list (2026-12): the features easymode can segment
+FEATURES = ('membrane', 'actin', 'microtubule', 'intermediate_filament', 'ribosome', 'mitochondrion',
+            'mitochondrial_granule', 'atp_synthase', 'prohibitin', 'nucleus', 'nuclear_envelope', 'npc', 'chromatin',
+            'cytoplasm', 'cytoplasmic_granule', 'lipid_droplet', 'ferritin', 'proteasome', 'tric', 'vault',
+            'hfimpdh', 'mip', 'ice_particle', 'void')
 DEFAULTS = {'src': '', 'work': '', 'apix': '0.925', 'dose': '', 'tilt_axis': str(cfgmod.DEFAULT_TILT_AXIS),
             'thickness': str(cfgmod.DEFAULT_THICKNESS), 'gain': '', 'keep': '', 'site': '',
             'missalignment': 'off', 'denoise': 'off', 'segment': False, 'features': 'membrane', 'tools_root': ''}
@@ -88,7 +95,7 @@ def commands(v):
     if v['tools_root'].strip():
         a += ['--tools-root', q(v['tools_root'].strip())]
     a += ['--missalignment', v['missalignment'], '--denoise', v['denoise']]
-    feats = ','.join(f for f in re.split(r'[\s,]+', v['features']) if f)
+    feats = ','.join(split_features(v['features']))
     a += ['--segment', feats if v['segment'] else 'off']
     run = ' '.join(a)
     conf = q(os.path.join(work, 'easiermode.yaml'))
@@ -125,9 +132,19 @@ def from_config(path):
     return v
 
 
-POST_DEFAULTS = {'p_denoise': 'cryocare', 'p_segment': False, 'p_which': 'all', 'p_best': '5', 'p_ts': '',
-                 'p_destripe': False}
+POST_DEFAULTS = {'p_denoise_on': True, 'p_method': 'cryocare', 'p_segment': False, 'p_features': 'membrane',
+                 'p_seg_input': 'denoised', 'p_which': 'all', 'p_best': '5', 'p_ts': '', 'p_destripe': False}
+METHODS = DENOISE[1:]
 TS_RE = re.compile(r'^[A-Za-z0-9_.*?\[\]-]+$')
+
+
+def split_features(text):
+    """'membrane, ribosome actin' -> ['membrane', 'ribosome', 'actin'] (no repeats, order kept)."""
+    out = []
+    for f in re.split(r'[\s,]+', text or ''):
+        if f and f not in out:
+            out.append(f)
+    return out
 
 
 def post_check(work, p):
@@ -137,10 +154,12 @@ def post_check(work, p):
         bad.append('working folder: give the full path')
     elif not os.path.isfile(os.path.join(work.strip(), 'easiermode.yaml')):
         bad.append('working folder: no easiermode.yaml there (make the project first: Project tab)')
-    if p['p_denoise'] == 'off' and not p['p_segment']:
-        bad.append('nothing to do: choose a denoise method or segmentation')
-    if p['p_destripe'] and p['p_denoise'] == 'off':
-        bad.append('destripe works on denoised tomograms: choose a denoise method')
+    if not p['p_denoise_on'] and not p['p_segment'] and not p['p_destripe']:
+        bad.append('nothing to do: tick Denoise, Segment or Destripe')
+    if p['p_segment'] and not split_features(p['p_features']):
+        bad.append('segmentation: tick at least one feature')
+    bad += ['segmentation: %r is not an easymode feature name' % f for f in split_features(p['p_features'])
+            if not re.match(r'^[a-z0-9_]+$', f)]
     if p['p_which'] == 'best':
         try:
             if int(p['p_best']) < 1:
@@ -159,16 +178,20 @@ def post_commands(work, p):
     """[post command] (+ [destripe command]) for the Post tab, each without --apply."""
     q = shlex.quote
     conf = q(os.path.join(work.strip().rstrip('/'), 'easiermode.yaml'))
-    a = ['easiermode', 'post', '--config', conf]
-    a += ['--denoise', '--method', p['p_denoise']] if p['p_denoise'] != 'off' else ['--no-denoise']
-    a += ['--segment'] if p['p_segment'] else ['--no-segment']
+    a = ['easiermode', 'post', '--config', conf, '--method', p['p_method']]
+    a += ['--denoise'] if p['p_denoise_on'] else ['--no-denoise']
+    if p['p_segment']:
+        a += ['--segment', '--features', ','.join(split_features(p['p_features'])), '--segment-input',
+              p['p_seg_input']]
+    else:
+        a += ['--no-segment']
     if p['p_which'] == 'best':
         a += ['--best', str(int(p['p_best']))]
     elif p['p_which'] == 'list':
         a += ['--ts'] + [q(n) for n in p['p_ts'].split()]
-    out = [' '.join(a)]
+    out = [' '.join(a)] if p['p_denoise_on'] or p['p_segment'] else []    # destripe alone: no post run
     if p['p_destripe']:
-        out.append('easiermode destripe --config %s --method %s' % (conf, p['p_denoise']))
+        out.append('easiermode destripe --config %s --method %s' % (conf, p['p_method']))
     return out
 
 
@@ -286,6 +309,42 @@ def main(work=None):
     def values():
         return {k: x.get() for k, x in var.items()}
 
+    def feature_picker(parent, text_var):
+        """Check boxes for easymode's features (several at once) + an entry for others; kept in text_var as
+        'a,b,c' both ways (loading a config sets the boxes)."""
+        box = ttk.Frame(parent)
+        on = {f: tk.BooleanVar(value=False) for f in FEATURES}
+        other = tk.StringVar(value='')
+        busy = [False]
+
+        def to_text(*a):
+            if busy[0]:
+                return
+            busy[0] = True
+            text_var.set(','.join([f for f in FEATURES if on[f].get()] +
+                                  [f for f in split_features(other.get()) if f not in FEATURES]))
+            busy[0] = False
+
+        def from_text(*a):
+            if busy[0]:
+                return
+            busy[0] = True
+            got = split_features(text_var.get())
+            for f in FEATURES:
+                on[f].set(f in got)
+            other.set(','.join(f for f in got if f not in FEATURES))
+            busy[0] = False
+        for i, f in enumerate(FEATURES):
+            ttk.Checkbutton(box, text=f, variable=on[f], command=to_text).grid(row=i // 6, column=i % 6, sticky='w',
+                                                                               padx=(0, 8))
+        r = (len(FEATURES) + 5) // 6
+        ttk.Label(box, text='other:').grid(row=r, column=0, sticky='e')
+        ttk.Entry(box, textvariable=other, width=40).grid(row=r, column=1, columnspan=3, sticky='w')
+        other.trace_add('write', to_text)
+        text_var.trace_add('write', from_text)
+        from_text()
+        return box
+
     # ---------------- Project tab ----------------
     pf = ttk.Frame(nb, padding=8)
     nb.add(pf, text='Project: make the commands')
@@ -348,11 +407,10 @@ def main(work=None):
     line('Denoise', dn)
     dn_hint.grid(row=row[0] - 1, column=3, sticky='w', padx=4)
     var['denoise'].trace_add('write', lambda *a: dn_hint.config(text=DENOISE_HELP.get(var['denoise'].get(), '')))
-    seg = ttk.Frame(pf)
-    ttk.Checkbutton(seg, text='Segment', variable=var['segment']).pack(side='left')
-    ttk.Label(seg, text='  features:').pack(side='left')
-    ttk.Entry(seg, textvariable=var['features'], width=30).pack(side='left')
-    line('Segmentation', seg, 'easymode features, e.g. membrane,ribosome')
+    line('Segmentation', ttk.Checkbutton(pf, text='Segment these features (as many as you like):',
+                                         variable=var['segment']))
+    feature_picker(pf, var['features']).grid(row=row[0], column=1, columnspan=3, sticky='w')
+    row[0] += 1
     line('Tools folder (first time)', ttk.Entry(pf, textvariable=var['tools_root']),
          'only once per person: the folder with VERSIONS.txt', pick_dir('tools_root'))
     line('Keep list (optional)', ttk.Entry(pf, textvariable=var['keep']), 'text file: only these tilt series',
@@ -420,22 +478,29 @@ def main(work=None):
     ttk.Label(qf, text='Working folder').grid(row=1, column=0, sticky='w')
     ttk.Entry(qf, textvariable=var['work']).grid(row=1, column=1, columnspan=2, sticky='we')
     ttk.Button(qf, text='Browse...', command=pick_dir('work')).grid(row=1, column=3, padx=4)
-    ttk.Label(qf, text='Denoise').grid(row=2, column=0, sticky='w', pady=2)
-    pdn = ttk.Combobox(qf, textvariable=var['p_denoise'], values=DENOISE, width=14, state='readonly')
-    pdn.grid(row=2, column=1, sticky='w')
-    pdn_hint = ttk.Label(qf, text=DENOISE_HELP[var['p_denoise'].get()], foreground='gray40')
-    pdn_hint.grid(row=2, column=2, columnspan=2, sticky='w')
-    var['p_denoise'].trace_add('write', lambda *a: pdn_hint.config(text=DENOISE_HELP.get(var['p_denoise'].get(), '')))
-    feat = tk.StringVar(value='')
-    ttk.Checkbutton(qf, text='Segment', variable=var['p_segment']).grid(row=3, column=0, sticky='w', pady=2)
-    ttk.Label(qf, textvariable=feat, foreground='gray40').grid(row=3, column=1, columnspan=3, sticky='w')
-    ttk.Checkbutton(qf, text='Destripe after denoising', variable=var['p_destripe']).grid(row=4, column=0,
-                                                                                          columnspan=2, sticky='w')
-    ttk.Label(qf, text='removes horizontal bright/dark bands; CPU, about 1 min per tomogram; writes '
-                       'denoised_<method>_destriped/', foreground='gray40').grid(row=4, column=2, columnspan=2,
-                                                                                sticky='w')
+    ttk.Label(qf, text='Denoise method').grid(row=2, column=0, sticky='w', pady=2)
+    mrow = ttk.Frame(qf)
+    mrow.grid(row=2, column=1, columnspan=3, sticky='w')
+    ttk.Combobox(mrow, textvariable=var['p_method'], values=METHODS, width=18, state='readonly').pack(side='left')
+    pdn_hint = ttk.Label(mrow, text=DENOISE_HELP[var['p_method'].get()], foreground='gray40')
+    pdn_hint.pack(side='left', padx=8)
+    var['p_method'].trace_add('write', lambda *a: pdn_hint.config(text=DENOISE_HELP.get(var['p_method'].get(), '')))
+    ttk.Checkbutton(qf, text='Denoise now (output denoised_<method>/; tomograms already there are kept)',
+                    variable=var['p_denoise_on']).grid(row=3, column=1, columnspan=3, sticky='w')
+    ttk.Checkbutton(qf, text='Destripe the denoised tomograms (horizontal bands; CPU, about 1 min per tomogram; '
+                             '-> denoised_<method>_destriped/)', variable=var['p_destripe']).grid(
+        row=4, column=1, columnspan=3, sticky='w')
+    ttk.Checkbutton(qf, text='Segment', variable=var['p_segment']).grid(row=5, column=0, sticky='nw', pady=(6, 0))
+    srow = ttk.Frame(qf)
+    srow.grid(row=5, column=1, columnspan=3, sticky='w', pady=(6, 0))
+    ttk.Label(srow, text='on the').pack(side='left')
+    ttk.Radiobutton(srow, text='denoised (method above)', value='denoised', variable=var['p_seg_input']).pack(
+        side='left', padx=4)
+    ttk.Radiobutton(srow, text='raw tomograms', value='raw', variable=var['p_seg_input']).pack(side='left')
+    ttk.Label(srow, text='   -> segmented/', foreground='gray40').pack(side='left')
+    feature_picker(qf, var['p_features']).grid(row=6, column=1, columnspan=3, sticky='w')
     which = ttk.Frame(qf)
-    which.grid(row=5, column=0, columnspan=4, sticky='w', pady=4)
+    which.grid(row=7, column=0, columnspan=4, sticky='w', pady=4)
     ttk.Label(which, text='Tilt series:  ').pack(side='left')
     ttk.Radiobutton(which, text='all', value='all', variable=var['p_which']).pack(side='left')
     ttk.Radiobutton(which, text='best', value='best', variable=var['p_which']).pack(side='left', padx=(12, 0))
@@ -444,10 +509,10 @@ def main(work=None):
     ttk.Radiobutton(which, text='only:', value='list', variable=var['p_which']).pack(side='left', padx=(12, 0))
     ttk.Entry(which, textvariable=var['p_ts'], width=40).pack(side='left')
     qb = ttk.Frame(qf)
-    qb.grid(row=6, column=0, columnspan=4, sticky='w', pady=(8, 4))
-    pout = tk.Text(qf, height=18, wrap='word', font=('TkFixedFont', 10))
-    pout.grid(row=7, column=0, columnspan=4, sticky='nsew')
-    qf.rowconfigure(7, weight=1)
+    qb.grid(row=8, column=0, columnspan=4, sticky='w', pady=(8, 4))
+    pout = tk.Text(qf, height=14, wrap='word', font=('TkFixedFont', 10))
+    pout.grid(row=9, column=0, columnspan=4, sticky='nsew')
+    qf.rowconfigure(9, weight=1)
     run = {'proc': None, 'dry': None}         # dry: (commands, work) of the last dry-run that ended well
 
     def pvals():
@@ -556,10 +621,22 @@ def main(work=None):
     stop_btn = ttk.Button(qb, text='Stop', command=stop, state='disabled')
     stop_btn.pack(side='left', padx=6)
 
+    seen = {'work': None}
+
     def on_post_tab():
-        f = segment_features(var['work'].get().strip())
-        feat.set('features: %s (from easiermode.yaml; change them with the Project tab)' % f if f else
-                 'features from easiermode.yaml')
+        """Opening the tab for a project: start from its easiermode.yaml (method, features)."""
+        w = var['work'].get().strip()
+        if w == seen['work']:
+            return
+        seen['work'] = w
+        try:
+            c = from_config(os.path.join(w, 'easiermode.yaml'))
+        except Exception:
+            return
+        if c['features']:
+            var['p_features'].set(c['features'])
+        if c['denoise'] in METHODS:
+            var['p_method'].set(c['denoise'])
 
     def on_close():
         pr = run['proc']

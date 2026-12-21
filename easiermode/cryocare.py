@@ -161,8 +161,9 @@ def _tail(path, n=30):
         return []
 
 
-def run(p, runner, gpu):
-    """Train if needed, then denoise every tomogram not in the output folder yet. Returns an exit code."""
+def run(p, runner, gpu, predict=True):
+    """Train if needed, then denoise every tomogram not in the output folder yet (predict=False: train only, for
+    easiermode/chain.py). Returns an exit code."""
     work, raw_dir, d = p['work'], p['raw_dir'], p['denoise']
     names, missing = tomograms(work, raw_dir, p['patterns'])
     names = [n for n in names if n not in missing]
@@ -184,7 +185,7 @@ def run(p, runner, gpu):
             state = 'other'
     need_train = state != 'ok'
     train_names, note = train_set(names, read_pass_list(work), chosen) if need_train else (trained_on, '')
-    if need_train and not d['overwrite'] and glob.glob(os.path.join(work, d['output'], '*.mrc')):
+    if need_train and predict and not d['overwrite'] and glob.glob(os.path.join(work, d['output'], '*.mrc')):
         # tomograms denoised with an earlier model stay where they are; the new model's go to a new folder
         base = d.get('asked_output') or d['output']
         new = next(n for n in [base] + ['%s_%d' % (base, k) for k in range(2, 1000)]
@@ -223,6 +224,8 @@ def run(p, runner, gpu):
     else:
         runner.say('cryocare: using the trained model %s (trained on %d tilt series)' % (
             model_path(work), len(trained_on)))
+    if not predict:
+        return 0
     if not todo:
         runner.say('cryocare: all %d tomograms are already in %s/' % (len(names), d['output']))
         return 0

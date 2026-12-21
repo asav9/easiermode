@@ -1,0 +1,75 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Van Andel Institute. Free software under the GNU GPL v3 or later: see LICENSE and NOTICE.md.
+"""denoise.method cryocare_icecream: cryoCARE model -> cryoCARE on each half alone -> IceCream on those halves."""
+
+import json
+import os
+
+from easiermode import chain, cryocare, icecream
+
+from test_icecream import RAW, _Runner as _IceRunner, _tomos
+
+
+class _Runner(_IceRunner):
+    """Fakes cryoCARE (train writes the model, predict writes one file per 'even' entry) and IceCream."""
+
+    def run(self, cmd, **k):
+        if 'cryoCARE_' in cmd:
+            self.cmds.append(cmd)
+            conf = json.load(open(cmd.split('--conf ')[1].split()[0]))
+            if 'cryoCARE_train.py' in cmd:
+                os.makedirs(conf['path'], exist_ok=True)
+                open(os.path.join(conf['path'], 'cryocare.tar.gz'), 'w').close()
+            if 'cryoCARE_predict.py' in cmd:
+                assert conf['even'] == conf['odd']          # one half alone
+                os.makedirs(conf['output'])                 # cryoCARE refuses an existing folder
+                for f in conf['even']:
+                    open(os.path.join(conf['output'], os.path.basename(f)), 'w').write(f)
+            return 0, ''
+        return super().run(cmd, **k)
+
+
+def test_chain_trains_cryocare_makes_halves_then_icecream_on_them(tmp_path):
+    names = ['TS_%d' % i for i in range(1, 5)]
+    _tomos(tmp_path, names)
+    w = str(tmp_path)
+    p = {'work': w, 'raw_dir': RAW, 'patterns': ['*_10.00Apx.mrc'],
+         'denoise': {'output': 'denoised_cryocare_icecream', 'overwrite': False}}
+    r = _Runner(w)
+    assert chain.run(p, r, r, [0]) == 0
+    files = ['%s_10.00Apx.mrc' % n for n in names]
+    assert os.path.isfile(cryocare.model_path(w))
+    assert not os.path.isdir(os.path.join(w, 'denoised_cryocare'))           # no full cryoCARE tomograms
+    for sub in ('even', 'odd'):
+        got = sorted(os.listdir(os.path.join(w, chain.HALVES, sub)))
+        assert got == files
+        assert open(os.path.join(w, chain.HALVES, sub, files[0])).read().endswith('/%s/%s' % (sub, files[0]))
+    conf = json.load(open(os.path.join(w, chain.DIR, 'train_config.yaml')))
+    assert all('/%s/even/' % chain.HALVES in f for f in conf['data']['tomo0'])
+    assert all('/%s/odd/' % chain.HALVES in f for f in conf['data']['tomo1'])
+    pred = [c for c in r.cmds if ' predict ' in c and 'cryoCARE' not in c][0]
+    assert '/%s/even/' % chain.HALVES in pred and '/icecream_cc/predict_smooth.py' in pred
+    assert sorted(os.listdir(os.path.join(w, 'denoised_cryocare_icecream'))) == files
+    assert not os.path.isdir(os.path.join(w, icecream.DIR, 'model'))         # plain IceCream's model untouched
+    # again: nothing to redo
+    r = _Runner(w)
+    assert chain.run(p, r, r, [0]) == 0
+    assert not [c for c in r.cmds if ' train ' in c or 'cryoCARE_train' in c or ' predict ' in c]
+    # a new tomogram: only its halves and its IceCream prediction
+    _tomos(tmp_path, ['TS_9'])
+    r = _Runner(w)
+    assert chain.run(p, r, r, [0]) == 0
+    cc = [c for c in r.cmds if 'cryoCARE_predict' in c]
+    assert len(cc) == 2 and json.load(open(os.path.join(w, 'cryocare', 'predict_odd_config.json')))['odd'] == [
+        os.path.join(w, RAW, 'odd', 'TS_9_10.00Apx.mrc')]
+    assert not [c for c in r.cmds if ' train ' in c or 'cryoCARE_train' in c]
+
+
+def test_plan_lists_the_three_steps(tmp_path):
+    _tomos(tmp_path, ['TS_1', 'TS_2'])
+    p = {'work': str(tmp_path), 'raw_dir': RAW, 'patterns': ['*_10.00Apx.mrc'],
+         'denoise': {'output': 'denoised_cryocare_icecream', 'overwrite': False, 'icecream_iterations': 20000}}
+    lines, problems = chain.plan(p, [0, 1])
+    text = '\n'.join(lines)
+    assert problems == [] and 'train it (about 1 h' in text and '2 tomograms -> cryocare_halves' in text
+    assert '10000 iterations on 2 GPU(s)' in text and 'denoised_cryocare_icecream/: 2 tomograms' in text

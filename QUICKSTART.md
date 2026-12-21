@@ -17,6 +17,14 @@ Details and all options: `USER_GUIDE.md`.
 Below, `<easiermode>` is the absolute path of the easiermode folder. Replace every `<...>` with real paths.
 
 ## 1. Install (once per person)
+**Easiest (beginners): one command does steps 1 and 2** (env + tools + connecting them). After the `git clone`
+line below:
+```bash
+bash <easiermode>/scripts/easy_install.sh            # checks, changes nothing
+bash <easiermode>/scripts/easy_install.sh --apply    # does it; add --tools <folder> to use your lab's tools
+```
+Then go to step 3. The rest of steps 1 and 2 is the same, one command at a time.
+
 Using your lab's easiermode folder: skip the `git clone` line. Otherwise get easiermode first, into a folder with
 about 40 GB free (the tools go inside it later):
 ```bash

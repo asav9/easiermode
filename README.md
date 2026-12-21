@@ -16,6 +16,29 @@ what went wrong and what to do. It is an independent helper; it is not part of e
 - Your raw data is only read, never changed or moved.
 - Stopped runs continue where they stopped; finished work is not redone.
 
+## Beginners: the easiest way to install (one command)
+
+New to conda and the terminal? This is the easiest way: one script makes your easiermode env, installs the
+tools into `tools/` inside the easiermode folder, and connects the two. You need `conda` (`conda --version`
+prints a version; if not: `USER_GUIDE.md` 3a) and, the first time the tools are installed, a GPU machine (a
+workstation, or on an HPC an interactive GPU session).
+
+```bash
+git clone https://github.com/barca2625EM/easiermode.git ~/easiermode
+bash ~/easiermode/scripts/easy_install.sh
+bash ~/easiermode/scripts/easy_install.sh --apply
+```
+
+The second line only checks and shows the plan; the third does it (up to about 1 h, keep the terminal open).
+Your lab already has a tool install? Add `--tools <its tools folder>` to both lines: then it takes about 3
+minutes and installs nothing big. Steps already done are skipped, so after an error fix the cause and run the
+same line again. When it says `Done`, start with:
+
+```bash
+conda activate easiermode
+easiermode gui
+```
+
 ## Start here: let an AI assistant guide you (recommended)
 
 easiermode is made to be used together with an AI assistant (an LLM such as Claude). The assistant must
@@ -119,7 +142,7 @@ easiermode run --src <raw data folder> --work <working folder> --apix 0.925 --do
 | Option | Default | What it does |
 |---|---|---|
 | `--thickness <A>` | 3000 | tomogram thickness (e.g. 2000 for a thin lamella, 5000 for a thick sample). Lamella pretilt is not corrected, so a lamella lies tilted and needs extra room: check an XZ slice |
-| `--denoise iso` | off | denoise after the reconstruction: `iso` (distilled from IsoNet2, fills the missing wedge; recommended), `ddw` (distilled from DeepDeWedge, also fills the wedge), `n2n` (noise2noise, denoising only) or `cryocare` (cryoCARE trained on this dataset's half tomograms: about 1 h of GPU once, sharper on thick samples; needs the cryoCARE env, `scripts/install_cryocare.sh`) or `icecream` (IceCream trained on this dataset: also fills the missing wedge, sharpest membranes, but smooths away part of the fine detail; about 11.5 h of GPU once on 1 GPU, half on 2; needs `scripts/install_icecream.sh`) |
+| `--denoise iso` | off | denoise after the reconstruction: `iso` (distilled from IsoNet2, fills the missing wedge; recommended), `ddw` (distilled from DeepDeWedge, also fills the wedge), `n2n` (noise2noise, denoising only) or `cryocare` (cryoCARE trained on this dataset's half tomograms: about 1 h of GPU once, sharper on thick samples; needs the cryoCARE env, `scripts/install_cryocare.sh`) or `icecream` (IceCream trained on this dataset: also fills the missing wedge, sharpest membranes, but smooths away part of the fine detail; about 11.5 h of GPU once on 1 GPU, half on 2; needs `scripts/install_icecream.sh`) or `cryocare_icecream` (cryoCARE first, then IceCream trained on the cryoCARE-denoised halves: the cleanest, highest-contrast membranes, good to see and segment, but it removes the most real signal, so measure on `cryocare`; needs both envs; cost of both, plus about 5 min per tomogram for cryoCARE on each half) |
 | `--missalignment pretrained` | off | better tilt-series alignment with MissAlignment (+ about 3 min per tilt series) |
 | `--segment membrane,ribosome` | off | segment these easymode features after the reconstruction |
 | `--tilt-axis <deg>` | -84.2 (Krios + K3) | needed for data from another microscope or camera: ask your facility, or use `--tilt-axis measure` (AreTomo3 measures it on a few tilt series, prints it and stops; then run again with that value). `init`/`run` stop and ask for it when the mdocs look like another microscope |
@@ -144,6 +167,7 @@ easiermode status --config <working folder>/easiermode.yaml
 | `warp_tiltseries/reconstruction/` | the tomograms (`<tilt series>_10.00Apx.mrc`) |
 | `denoised_iso/` | denoised tomograms (with `--denoise iso`) |
 | `cryocare/` | with `--denoise cryocare`: the trained model (`model/cryocare.tar.gz`, reused by later runs), its settings and logs |
+| `cryocare_halves/`, `icecream_cc/` | with `--denoise cryocare_icecream`: the cryoCARE-denoised half tomograms (twice the size of the tomograms; delete when the project is done) and the IceCream model trained on them |
 | `icecream/` | with `--denoise icecream`: the trained model (`model/`, checkpoints every 5000 iterations), tilt angles (`angles/*.tlt`), settings and logs |
 | `segmented/` | segmentations (with `--segment`) |
 | `validation/report.html` | a report per tilt series; `validation/pass_list.txt` lists the ones that passed every check |
@@ -174,8 +198,10 @@ easiermode post --config <working folder>/easiermode.yaml --denoise --method cry
 ```
 
 `post` works on the finished tomograms only (validate, denoise, segment); the reconstruction is not touched.
-Use it to try another denoising method (`--method iso|ddw|n2n|cryocare`, each into its own `denoised_<method>/`),
-a few tilt series only (`--ts TS_14_ts_001 TS_11_ts_001`), or segmentation (`--segment`). On an HPC cluster:
+Use it to try another denoising method (`--method iso|ddw|n2n|cryocare|icecream|cryocare_icecream`, each into its
+own `denoised_<method>/`), a few tilt series only (`--ts TS_14_ts_001 TS_11_ts_001`), or segmentation
+(`--segment`; `--features membrane,mitochondrion` segments several features in one run, `--segment-input
+raw|denoised` picks the tomograms; both override easiermode.yaml for this run only). On an HPC cluster:
 `easiermode sbatch post --config <working folder>/easiermode.yaml --apply` writes the job script to submit.
 
 ## On an HPC cluster

@@ -64,6 +64,14 @@ app()
 COST = 'IceCream about 11.5 h training on 1 GPU (about half on 2; if needed) + about 4 min per tomogram per GPU'
 
 
+def cost(n_gpus, total=None):
+    """Cost text for the plan, with the training time of the iterations asked for (denoise.icecream_iterations)."""
+    if not total:
+        return COST
+    return 'IceCream training %s (if needed) + about 4 min per tomogram per GPU' % (
+        train_time(n_gpus, total).replace('; once per project', ''))
+
+
 def train_time(n_gpus, total=ITERATIONS):
     """Plan text: iterations and the expected training time (measured: 50000 in about 11.5 h on one GPU)."""
     it = iterations(n_gpus, total)
@@ -83,20 +91,28 @@ def find_env(cfg, resolve_env):
     return env, asked
 
 
-def model_dir(work):
-    return os.path.join(work, DIR, 'model')
+def half_paths(work, raw_dir, name, hroot=None):
+    """(even, odd) halves IceCream uses for the tomogram file <name>: Warp's halves, or the ones in <work>/<hroot>/even|odd
+    (e.g. cryoCARE-denoised halves, easiermode/chain.py)."""
+    if hroot:
+        return (os.path.join(work, hroot, 'even', name), os.path.join(work, hroot, 'odd', name))
+    return halves(work, raw_dir, name)
 
 
-def model_path(work):
+def model_dir(work, d=DIR):
+    return os.path.join(work, d, 'model')
+
+
+def model_path(work, d=DIR):
     """The file that marks a finished training: written by easiermode after icecream train succeeded."""
-    return os.path.join(work, DIR, 'trained_on.json')
+    return os.path.join(work, d, 'trained_on.json')
 
 
-def model_state(work, raw_dir):
+def model_state(work, raw_dir, d=DIR, hroot=None):
     """('missing' | 'stale' | 'ok', names it was trained on). stale: a training tomogram is newer than the model."""
-    m = model_path(work)
-    if not (os.path.isfile(m) and os.path.isfile(os.path.join(model_dir(work), 'config.json'))
-            and glob.glob(os.path.join(model_dir(work), 'model', '*.pt'))):
+    m = model_path(work, d)
+    if not (os.path.isfile(m) and os.path.isfile(os.path.join(model_dir(work, d), 'config.json'))
+            and glob.glob(os.path.join(model_dir(work, d), 'model', '*.pt'))):
         return 'missing', []
     try:
         with open(m) as fh:
@@ -104,7 +120,7 @@ def model_state(work, raw_dir):
     except (OSError, ValueError, KeyError):
         return 'missing', []
     for n in names:
-        for f in halves(work, raw_dir, n):
+        for f in half_paths(work, raw_dir, n, hroot):
             if os.path.isfile(f) and os.path.getmtime(f) > os.path.getmtime(m):
                 return 'stale', names
     return 'ok', names
@@ -127,10 +143,10 @@ def angles_from_xml(xml_path):
     return [a for a, u in zip(ang, use) if u.strip().lower() in ('true', '1')]
 
 
-def write_angles(work, raw_dir, names):
+def write_angles(work, raw_dir, names, d=DIR):
     """<work>/icecream/angles/<TS>.tlt for each tomogram file name. Returns {name: path}, [(name, problem)]."""
     xml_dir = os.path.dirname(os.path.join(work, raw_dir).rstrip(os.sep))      # warp_tiltseries/
-    out = os.path.join(work, DIR, 'angles')
+    out = os.path.join(work, d, 'angles')
     os.makedirs(out, exist_ok=True)
     paths, bad = {}, []
     for n in names:
@@ -154,40 +170,41 @@ def iterations(n_gpus, total=ITERATIONS):
     return max(1000, int(round(total / float(n) / step)) * step)
 
 
-def write_train_config(work, raw_dir, train_names, angle_paths, n_gpus, total=ITERATIONS):
+def write_train_config(work, raw_dir, train_names, angle_paths, n_gpus, total=ITERATIONS, d=DIR, hroot=None):
     """<work>/icecream/train_config.yaml (IceCream reads YAML; JSON is valid YAML). Returns its path."""
-    cfg = {'data': {'save_dir': model_dir(work),
-                    'tomo0': [halves(work, raw_dir, n)[0] for n in train_names],
-                    'tomo1': [halves(work, raw_dir, n)[1] for n in train_names],
+    cfg = {'data': {'save_dir': model_dir(work, d),
+                    'tomo0': [half_paths(work, raw_dir, n, hroot)[0] for n in train_names],
+                    'tomo1': [half_paths(work, raw_dir, n, hroot)[1] for n in train_names],
                     'angles': [angle_paths[n] for n in train_names]},
            'train_params': {'batch_size': BATCH, 'iterations': iterations(n_gpus, total),
                             'save_n_iterations': min(SAVE_EVERY, iterations(n_gpus, total))},
            }
-    p = os.path.join(work, DIR, 'train_config.yaml')
+    p = os.path.join(work, d, 'train_config.yaml')
     with open(p, 'w') as fh:
         json.dump(cfg, fh, indent=1)
     return p
 
 
-def write_smooth_script(work):
+def write_smooth_script(work, d=DIR):
     """<work>/icecream/predict_smooth.py (SMOOTH_SCRIPT). Returns its path."""
-    p = os.path.join(work, DIR, SMOOTH_NAME)
+    p = os.path.join(work, d, SMOOTH_NAME)
     os.makedirs(os.path.dirname(p), exist_ok=True)
     with open(p, 'w') as fh:
         fh.write(SMOOTH_SCRIPT)
     return p
 
 
-def predict_command(work, raw_dir, names, angle_paths, gpu, out_dir):
+def predict_command(work, raw_dir, names, angle_paths, gpu, out_dir, d=DIR, hroot=None):
     """One icecream predict call for names on one GPU (it denoises them one after the other), through the
     smooth-window script (python of the icecream env: the runner activates it)."""
     q = lambda s: "'%s'" % s.replace("'", "'\\''")
     # list options are given once per value (--tomo0 a --tomo0 b): IceCream's CLI refuses 'a b'
-    ev = ' '.join('--tomo0 ' + q(halves(work, raw_dir, n)[0]) for n in names)
-    od = ' '.join('--tomo1 ' + q(halves(work, raw_dir, n)[1]) for n in names)
+    ev = ' '.join('--tomo0 ' + q(half_paths(work, raw_dir, n, hroot)[0]) for n in names)
+    od = ' '.join('--tomo1 ' + q(half_paths(work, raw_dir, n, hroot)[1]) for n in names)
     an = ' '.join('--angles ' + q(angle_paths[n]) for n in names)
     return ('python %s predict --config %s --save-dir %s --save-dir-reconstructions %s --device %d %s %s %s' % (
-        q(os.path.join(work, DIR, SMOOTH_NAME)), q(os.path.join(model_dir(work), 'config.json')), q(model_dir(work)), q(out_dir), int(gpu),
+        q(os.path.join(work, d, SMOOTH_NAME)), q(os.path.join(model_dir(work, d), 'config.json')), q(model_dir(work, d)),
+        q(out_dir), int(gpu),
         ev, od, an))
 
 
@@ -229,24 +246,25 @@ def _collect(tmp, names, out):
     return done
 
 
-def run(p, runner, gpus):
+def run(p, runner, gpus, dname=DIR, hroot=None):
     """Train if needed (on all gpus), then denoise every tomogram not in the output folder yet (one process per
-    GPU). Returns an exit code."""
+    GPU). Returns an exit code. dname: folder of the model and logs in the work folder; hroot: folder in the work
+    folder with even/ and odd/ halves to use instead of Warp's (easiermode/chain.py: cryoCARE-denoised halves)."""
     work, raw_dir, d = p['work'], p['raw_dir'], p['denoise']
     gpus = [int(g) for g in (gpus or [0])]
     names, missing = tomograms(work, raw_dir, p['patterns'])
     names = [n for n in names if n not in missing]
     for n in missing:
         runner.say('icecream: %s has no odd/even half tomograms; skipped (recon.halfmaps: true, then step 8)' % n)
-    angle_paths, bad = write_angles(work, raw_dir, names)
+    angle_paths, bad = write_angles(work, raw_dir, names, dname)
     for n, why in bad:
         runner.say('icecream: %s skipped: no tilt angles (%s)' % (n, why))
     names = [n for n in names if n in angle_paths]
     if not names:
         runner.say('ERROR: icecream: no tomogram with odd/even halves and tilt angles')
         return 1
-    state, trained_on = model_state(work, raw_dir)
-    idir = os.path.join(work, DIR)
+    state, trained_on = model_state(work, raw_dir, dname, hroot)
+    idir = os.path.join(work, dname)
     tmp = os.path.join(idir, 'predict_tmp')
     if os.path.isdir(tmp):
         shutil.rmtree(tmp)
@@ -278,34 +296,34 @@ def run(p, runner, gpus):
         total = int(d.get('icecream_iterations') or ITERATIONS)
         it = iterations(len(gpus), total)
         runner.say('icecream: model %s (%s); training on %d tilt series (%s): %s' % (
-            model_dir(work), {'missing': 'not there yet', 'stale': 'older than its tomograms',
+            model_dir(work, dname), {'missing': 'not there yet', 'stale': 'older than its tomograms',
                               'other': 'trained on other tilt series than denoise.%s' % TRAIN_KEY}[state],
             len(train_names), note, ', '.join(ts_name(n) for n in train_names)))
         runner.say('icecream: %d iterations on GPU %s (%d on one GPU / %d GPU(s)); checkpoints every %d in %s/model/'
-                   % (it, ','.join(map(str, gpus)), total, len(gpus), SAVE_EVERY, model_dir(work)))
-        for old in (model_path(work),):
+                   % (it, ','.join(map(str, gpus)), total, len(gpus), SAVE_EVERY, model_dir(work, dname)))
+        for old in (model_path(work, dname),):
             if os.path.isfile(old):
                 os.remove(old)
-        if os.path.isdir(model_dir(work)) and os.listdir(model_dir(work)):      # kept, renamed
-            stamp = time.strftime('%Y%m%d_%H%M%S', time.localtime(os.path.getmtime(model_dir(work))))
-            os.rename(model_dir(work), os.path.join(idir, 'model_%s' % stamp))
+        if os.path.isdir(model_dir(work, dname)) and os.listdir(model_dir(work, dname)):      # kept, renamed
+            stamp = time.strftime('%Y%m%d_%H%M%S', time.localtime(os.path.getmtime(model_dir(work, dname))))
+            os.rename(model_dir(work, dname), os.path.join(idir, 'model_%s' % stamp))
             runner.say('icecream: the earlier model is kept in %s/model_%s/' % (idir, stamp))
-        conf = write_train_config(work, raw_dir, train_names, angle_paths, len(gpus), total)
-        lp = os.path.join(DIR, 'train.log')
+        conf = write_train_config(work, raw_dir, train_names, angle_paths, len(gpus), total, dname, hroot)
+        lp = os.path.join(dname, 'train.log')
         code = runner.run(train_command(conf, gpus, lp))[0]
-        if code or not os.path.isfile(os.path.join(model_dir(work), 'config.json')) \
-                or not glob.glob(os.path.join(model_dir(work), 'model', '*.pt')):
+        if code or not os.path.isfile(os.path.join(model_dir(work, dname), 'config.json')) \
+                or not glob.glob(os.path.join(model_dir(work, dname), 'model', '*.pt')):
             runner.say('ERROR: IceCream training failed (exit %d). Last lines of %s:' % (code, lp))
             for l in _tail(os.path.join(work, lp)):
                 runner.say('    ' + l)
             return code or 1
-        with open(model_path(work), 'w') as fh:
+        with open(model_path(work, dname), 'w') as fh:
             json.dump({'tomograms': train_names, 'iterations': it, 'gpus': gpus}, fh, indent=1)
         # icecream train also denoised the training tomograms (in model/), with IceCream's own window (mosaic):
         # they are not used; predict below denoises them again with the smooth window
     else:
         runner.say('icecream: using the trained model %s (trained on %d tilt series)' % (
-            model_dir(work), len(trained_on)))
+            model_dir(work, dname), len(trained_on)))
     todo = [n for n in names if d['overwrite'] or not os.path.isfile(os.path.join(out, n))]
     if not todo:
         runner.say('icecream: all %d tomograms are in %s/' % (len(names), d['output']))
@@ -315,9 +333,10 @@ def run(p, runner, gpus):
         len(todo), d['output'], len(parts),
         ', '.join('GPU %d: %d' % (g, len(x)) for g, x in zip(gpus, parts))))
     os.makedirs(tmp, exist_ok=True)
-    write_smooth_script(work)
+    write_smooth_script(work, dname)
     code = runner.run(parallel_command(
-        [(predict_command(work, raw_dir, x, angle_paths, g, tmp), os.path.join(DIR, 'predict_gpu%d.log' % g))
+        [(predict_command(work, raw_dir, x, angle_paths, g, tmp, dname, hroot),
+          os.path.join(dname, 'predict_gpu%d.log' % g))
          for g, x in zip(gpus, parts)]))[0]
     made = _collect(tmp, todo, out)
     if os.path.isdir(tmp):
@@ -326,7 +345,7 @@ def run(p, runner, gpus):
         runner.say('ERROR: IceCream predict: exit %d, %d of %d tomograms written. Last lines of the logs:' % (
             code, len(made), len(todo)))
         for g in gpus[:len(parts)]:
-            for l in _tail(os.path.join(work, DIR, 'predict_gpu%d.log' % g), 10):
+            for l in _tail(os.path.join(work, dname, 'predict_gpu%d.log' % g), 10):
                 runner.say('    [GPU %d] %s' % (g, l))
         return code or 1
     return 0

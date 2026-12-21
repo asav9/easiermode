@@ -8,7 +8,8 @@ right after a successful reconstruction; `easiermode post` runs them alone on ex
 
   validate   light: reads Warp XML/log files, writes <work>/validation/ (always after recon)
   denoise    GPU: easymode denoise --method n2n|ddw|iso -> <work>/denoised_<method>/, or cryocare / icecream: a
-             network trained on this dataset first (easiermode/cryocare.py, icecream.py, own envs)
+             network trained on this dataset first (easiermode/cryocare.py, icecream.py, own envs), or
+             cryocare_icecream: IceCream on cryoCARE-denoised halves (easiermode/chain.py)
              -> <work>/denoised_<method>/
   segment    GPU: easymode segment <features> on raw or denoised tomograms -> <work>/segmented/
 
@@ -23,11 +24,11 @@ import os
 import shlex
 import time
 
-from . import cryocare, icecream
+from . import chain, cryocare, icecream
 from .common import Log
 from .tools import list_gpus, resolve_env
 
-DENOISE_METHODS = ('n2n', 'ddw', 'iso', 'cryocare', 'icecream')
+DENOISE_METHODS = ('n2n', 'ddw', 'iso', 'cryocare', 'icecream', 'cryocare_icecream')
 # methods that train a network on this dataset first (module per method, same functions)
 TRAINED = {'cryocare': cryocare, 'icecream': icecream}
 TRAINED_LABEL = {'cryocare': 'cryoCARE', 'icecream': 'IceCream'}
@@ -202,8 +203,9 @@ def plan(cfg, log, denoise=None, segment=None, after_recon=False, gpu_check=True
     need_gpu = p['denoise']['enabled'] or p['segment']['enabled']
     tm = TRAINED.get(p['denoise']['method']) if p['denoise']['enabled'] else None
     is_cc = tm is not None
+    is_chain = p['denoise']['enabled'] and p['denoise']['method'] == chain.METHOD
     lab = TRAINED_LABEL.get(p['denoise']['method'], '')
-    need_em = (p['denoise']['enabled'] and not is_cc) or p['segment']['enabled']
+    need_em = (p['denoise']['enabled'] and not is_cc and not is_chain) or p['segment']['enabled']
     if need_em and not p['em_env']:
         problems.append('easymode env not found: %s' % envs.get('easymode'))
     if is_cc:
@@ -212,6 +214,13 @@ def plan(cfg, log, denoise=None, segment=None, after_recon=False, gpu_check=True
         if not p['cc_env']:
             problems.append('%s env not found (%s): install it with scripts/install_%s.sh, or set envs.%s in '
                             'easiermode.yaml' % (lab, asked, m, m))
+    if is_chain:
+        p['cc_env'], asked_cc = cryocare.find_env(cfg, resolve_env)
+        p['ic_env'], asked_ic = icecream.find_env(cfg, resolve_env)
+        for env, asked, m in ((p['cc_env'], asked_cc, 'cryocare'), (p['ic_env'], asked_ic, 'icecream')):
+            if not env:
+                problems.append('%s env not found (%s): cryocare_icecream needs it; install it with '
+                                'scripts/install_%s.sh, or set envs.%s in easiermode.yaml' % (m, asked, m, m))
     if need_gpu and not p['gpu_list'] and gpu_check:
         problems.append('no GPU found (nvidia-smi -L)')
     n_raw = _count(work, p['raw_dir'], p['patterns'])
@@ -268,6 +277,15 @@ def plan(cfg, log, denoise=None, segment=None, after_recon=False, gpu_check=True
         n_done = _count(work, d['output'], p['patterns'])
         if n_done and not d['overwrite']:
             warnings.append('%d tomograms already in %s/ are kept and not redone' % (n_done, d['output']))
+    elif is_chain:
+        lines, probs = chain.plan(p, gpus)
+        for l in lines:
+            log(l)
+        if not after_recon:
+            problems += probs
+        n_done = _count(work, d['output'], p['patterns'])
+        if n_done and not d['overwrite']:
+            warnings.append('%d tomograms already in %s/ are kept and not redone' % (n_done, d['output']))
     elif d['enabled']:
         for x in p['patterns']:
             log('    [denoise   RUN ] %s' % denoise_command(p, gpus, x))
@@ -293,9 +311,12 @@ def plan(cfg, log, denoise=None, segment=None, after_recon=False, gpu_check=True
     else:
         log('    [segment   skip] (segment.enabled: false)')
     if need_gpu:
-        if is_cc and p['denoise']['method'] == 'icecream':
+        if is_chain:
+            log('    cost: GPU %s; cryoCARE about 1 h training (if needed) + about 5 min per tomogram (both halves); '
+                '%s; segment about 1-3 min per tomogram per feature (%d tomograms now)' % (gpus, icecream.cost(len(gpus), p['denoise'].get('icecream_iterations')), n_raw))
+        elif is_cc and p['denoise']['method'] == 'icecream':
             log('    cost: GPU %s; %s; segment about 1-3 min per tomogram per feature (%d tomograms now)'
-                % (gpus, icecream.COST, n_raw))
+                % (gpus, icecream.cost(len(gpus), p['denoise'].get('icecream_iterations')), n_raw))
         elif is_cc:
             log('    cost: GPU %s; cryoCARE about 1 h training (if needed, on GPU %s) + about 2-3 min per tomogram; '
                 'segment about 1-3 min per tomogram per feature (%d tomograms now)' % (gpus, gpus[0], n_raw))
@@ -321,7 +342,8 @@ def run_stages(cfg, p, log_path):
         return 0
     tm = TRAINED.get(p['denoise']['method']) if p['denoise']['enabled'] else None
     is_cc = tm is not None
-    first_env = p['cc_env'] if is_cc else p['em_env']
+    is_chain = p['denoise']['enabled'] and p['denoise']['method'] == chain.METHOD
+    first_env = p['cc_env'] if (is_cc or is_chain) else p['em_env']
     conda_sh = conda_sh_for(first_env)
     if not conda_sh:
         print('ERROR: conda.sh not found for env %s' % first_env)
@@ -344,6 +366,26 @@ def run_stages(cfg, p, log_path):
                 code = tm.run(p, cc, gpus or [0]) if tm is icecream else tm.run(p, cc, (gpus or [0])[0])
             finally:
                 cc.close()
+            n = _count(work, d['output'], p['patterns'])
+            runner.say('denoised tomograms in %s/: %d' % (d['output'], n))
+            if code or n == 0:
+                runner.say('ERROR: denoise failed (exit %d); segment is not started.' % code)
+                return 1
+        elif is_chain:
+            runner.say('')
+            runner.say('==== denoise: cryoCARE, then IceCream on the cryoCARE halves (their own envs, warp env removed '
+                       'from PATH) ====')
+            d = p['denoise']
+            if not d['overwrite']:
+                d['output'] = fresh_output(work, d['asked_output'], p['raw_dir'], p['patterns'])
+            cc = Runner(work, log_path, [p['cc_env']], conda_sh)
+            ic = Runner(work, log_path, [p['ic_env']], conda_sh)
+            cc.env = ic.env = runner.env
+            try:
+                code = chain.run(p, cc, ic, gpus or [0])
+            finally:
+                cc.close()
+                ic.close()
             n = _count(work, d['output'], p['patterns'])
             runner.say('denoised tomograms in %s/: %d' % (d['output'], n))
             if code or n == 0:

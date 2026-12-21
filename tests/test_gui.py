@@ -100,22 +100,34 @@ def _post(**k):
 def test_post_commands(tmp_path):
     (tmp_path / 'easiermode.yaml').write_text('project: {}\n')
     w = str(tmp_path)
+    conf = '%s/easiermode.yaml' % w
     assert gui.post_check(w, _post()) == []
-    assert gui.post_commands(w, _post()) == [
-        'easiermode post --config %s/easiermode.yaml --denoise --method cryocare --no-segment' % w]
-    c = gui.post_commands(w + '/', _post(p_denoise='icecream', p_segment=True, p_destripe=True, p_which='best'))
-    assert c == ['easiermode post --config %s/easiermode.yaml --denoise --method icecream --segment --best 5' % w,
-                 'easiermode destripe --config %s/easiermode.yaml --method icecream' % w]
-    c = gui.post_commands(w, _post(p_denoise='off', p_segment=True, p_which='list', p_ts='TS_1_ts_001 TS_2_*'))
-    assert c == ["easiermode post --config %s/easiermode.yaml --no-denoise --segment --ts TS_1_ts_001 'TS_2_*'" % w]
+    assert gui.post_commands(w, _post()) == ['easiermode post --config %s --method cryocare --denoise --no-segment' % conf]
+    c = gui.post_commands(w + '/', _post(p_method='cryocare_icecream', p_segment=True, p_features='membrane, actin',
+                                         p_destripe=True, p_which='best'))
+    assert c == ['easiermode post --config %s --method cryocare_icecream --denoise --segment --features '
+                 'membrane,actin --segment-input denoised --best 5' % conf,
+                 'easiermode destripe --config %s --method cryocare_icecream' % conf]
+    c = gui.post_commands(w, _post(p_denoise_on=False, p_segment=True, p_seg_input='raw', p_which='list',
+                                   p_ts='TS_1_ts_001 TS_2_*'))
+    assert c == ["easiermode post --config %s --method cryocare --no-denoise --segment --features membrane "
+                 "--segment-input raw --ts TS_1_ts_001 'TS_2_*'" % conf]
+
+
+def test_split_features():
+    assert gui.split_features(' membrane, actin ,,ribosome membrane') == ['membrane', 'actin', 'ribosome']
+    assert gui.split_features('') == []
 
 
 def test_post_check(tmp_path):
     w = str(tmp_path)
     assert 'no easiermode.yaml' in ' '.join(gui.post_check(w, _post()))
     (tmp_path / 'easiermode.yaml').write_text('project: {}\n')
-    assert 'nothing to do' in ' '.join(gui.post_check(w, _post(p_denoise='off')))
-    assert 'destripe' in ' '.join(gui.post_check(w, _post(p_denoise='off', p_segment=True, p_destripe=True)))
+    assert 'nothing to do' in ' '.join(gui.post_check(w, _post(p_denoise_on=False)))
+    assert gui.post_check(w, _post(p_denoise_on=False, p_destripe=True)) == []
+    assert gui.post_commands(w, _post(p_denoise_on=False, p_destripe=True)) == [
+        'easiermode destripe --config %s/easiermode.yaml --method cryocare' % w]
+    assert 'feature' in ' '.join(gui.post_check(w, _post(p_segment=True, p_features='')))
     assert 'whole number' in ' '.join(gui.post_check(w, _post(p_which='best', p_best='0')))
     assert "'a;rm'" in ' '.join(gui.post_check(w, _post(p_which='list', p_ts='TS_1 a;rm')))
     assert gui.post_check('relative', _post()) == ['working folder: give the full path']

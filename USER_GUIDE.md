@@ -3,6 +3,9 @@
 **Short version: `QUICKSTART.md` (one page: install, setup, run).** Enough when your lab already installed
 easiermode with its tools, and for most runs. This guide has every detail.
 
+**Beginners: the easiest way to install is one command** (your env + the tools + connecting them; section
+3-easy below). Use it unless you have a reason not to.
+
 One guide, three ways to use it:
 
 1. **By hand.** Read it and copy the commands in order. Replace every `<...>` with your own value.
@@ -223,6 +226,20 @@ Output folders: by default everything goes into the working folder; other folder
 ---
 
 ## 3. Install (once per person)
+
+**3-easy. Beginners: one command does all of section 3** (the easiest way; an AI assistant should offer this
+first). With conda working (3a) and the easiermode folder cloned (first line of 3b):
+```bash
+bash ~/easiermode/scripts/easy_install.sh            # checks and shows the plan, changes nothing
+bash ~/easiermode/scripts/easy_install.sh --apply    # does it: 3b env, 3c tools, 3d+3e setup
+```
+It makes the `easiermode` conda env (or re-links an existing one), installs the tools into
+`~/easiermode/tools` with `install_tools.sh` (skipped when `tools/VERSIONS.txt` exists; needs a GPU machine,
+30-60 min) and runs `easiermode setup --apply`. A tool install that exists elsewhere (your lab's): add
+`--tools <tools folder>` to both lines; nothing big is installed then (about 3 min). Steps already done are
+skipped, so after an error fix the cause and run the same line again. Expect at the end `Done. easiermode is
+installed and connected to its tools.` Then `conda activate easiermode` and `easiermode gui` (or section 4).
+HPC batch-job users still do 3f once. The sections below are the same steps one by one.
 
 On the HPC first log in: `ssh <user name>@<cluster login host>`.
 

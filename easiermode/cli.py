@@ -112,6 +112,12 @@ def cmd_resume(args):
 def cmd_post(args):
     from .post import run_post
     cfg = _guard(args, 'post')
+    if args.features or args.segment_input:     # for this run only; easiermode.yaml is not changed
+        cfg['segment'] = dict(cfg.get('segment') or {})
+        if args.features:
+            cfg['segment']['features'] = [f for f in args.features.replace(',', ' ').split() if f]
+        if args.segment_input:
+            cfg['segment']['input'] = args.segment_input
     ts = args.ts
     if args.best:
         from .status import best_tomograms
@@ -257,8 +263,8 @@ def build_parser():
     s.add_argument('--gain', default=None, help='gain reference file (.dm4/.mrc/.tif); default: found automatically in the raw '
                         'folder or its parent (several: the one in use when the data was collected, by date); none = no gain')
     s.add_argument('--keep', default=None, help='text file with tilt-series names: link only these (e.g. a 2-TS test)')
-    s.add_argument('--denoise', default=None, choices=['off', 'iso', 'ddw', 'n2n', 'cryocare', 'icecream'],
-                   help='denoise after recon: iso (IsoNet2-like, fills missing wedge), ddw, n2n, cryocare (trained on this dataset), icecream (trained here, also fills the wedge; slow), '
+    s.add_argument('--denoise', default=None, choices=['off', 'iso', 'ddw', 'n2n', 'cryocare', 'icecream', 'cryocare_icecream'],
+                   help='denoise after recon: iso (IsoNet2-like, fills missing wedge), ddw, n2n, cryocare (trained on this dataset), icecream (trained here, also fills the wedge; slow), cryocare_icecream (IceCream on cryoCARE-denoised halves), '
                         'or off (default)')
     s.add_argument('--segment', default=None,
                    help='easymode features to segment after recon, comma separated (e.g. membrane,ribosome), or off')
@@ -292,8 +298,8 @@ def build_parser():
     s.add_argument('--gain', default=None, help='gain reference file (.dm4/.mrc/.tif); default: found automatically in the raw '
                         'folder or its parent (several: the one in use when the data was collected, by date); none = no gain')
     s.add_argument('--keep', default=None, help='text file with tilt-series names: link only these (e.g. a 2-TS test)')
-    s.add_argument('--denoise', default=None, choices=['off', 'iso', 'ddw', 'n2n', 'cryocare', 'icecream'],
-                   help='denoise after recon: iso (IsoNet2-like, fills missing wedge), ddw, n2n, cryocare (trained on this dataset), icecream (trained here, also fills the wedge; slow), '
+    s.add_argument('--denoise', default=None, choices=['off', 'iso', 'ddw', 'n2n', 'cryocare', 'icecream', 'cryocare_icecream'],
+                   help='denoise after recon: iso (IsoNet2-like, fills missing wedge), ddw, n2n, cryocare (trained on this dataset), icecream (trained here, also fills the wedge; slow), cryocare_icecream (IceCream on cryoCARE-denoised halves), '
                         'or off (default)')
     s.add_argument('--segment', default=None,
                    help='easymode features to segment after recon, comma separated (e.g. membrane,ribosome), or off')
@@ -374,7 +380,7 @@ def build_parser():
                                     '(GPU; dry-run unless --apply)')
     s.add_argument('--config', default=None, help='path to easiermode.yaml (default: ./easiermode.yaml)')
     _add_post_switches(s)
-    s.add_argument('--method', choices=['n2n', 'ddw', 'iso', 'cryocare', 'icecream'], default=None,
+    s.add_argument('--method', choices=['n2n', 'ddw', 'iso', 'cryocare', 'icecream', 'cryocare_icecream'], default=None,
                    help='denoise method for this run (default: denoise.method in the config); output goes to '
                         '<work>/denoised_<method>/')
     s.add_argument('--ts', nargs='+', default=None,
@@ -382,6 +388,11 @@ def build_parser():
                         'default: all)')
     s.add_argument('--best', type=int, default=None, metavar='N',
                    help='only the N best tilt series of the validation report (the list easiermode status shows)')
+    s.add_argument('--features', default=None,
+                   help='easymode features to segment in this run, comma separated (e.g. membrane,ribosome,actin); '
+                        'default: segment.features of easiermode.yaml (not changed)')
+    s.add_argument('--segment-input', dest='segment_input', choices=['raw', 'denoised'], default=None,
+                   help='segment the raw or the denoised tomograms in this run (default: segment.input)')
     s.add_argument('--apply', action='store_true', help='actually run the switched-on stages')
     s.set_defaults(func=cmd_post)
 
@@ -418,7 +429,7 @@ def build_parser():
                         '`easiermode resume` and start only if the job before did not finish (time limit, node '
                         'failure); one command submits them all')
     _add_post_switches(s)
-    s.add_argument('--method', choices=['n2n', 'ddw', 'iso', 'cryocare', 'icecream'], default=None,
+    s.add_argument('--method', choices=['n2n', 'ddw', 'iso', 'cryocare', 'icecream', 'cryocare_icecream'], default=None,
                    help='post only: denoise method for the job (default: denoise.method in the config)')
     s.add_argument('--apply', action='store_true', help='write <work>/slurm/easiermode_<job>_<time>.sbatch')
     s.set_defaults(func=cmd_sbatch)
@@ -444,7 +455,7 @@ def build_parser():
     s.add_argument('--input', default='denoised',
                    help='denoised (default: the newest denoised_<method>/), raw (the reconstructions; output '
                         'raw_destriped/) or a folder name in the work folder')
-    s.add_argument('--method', choices=['n2n', 'ddw', 'iso', 'cryocare', 'icecream'], default=None,
+    s.add_argument('--method', choices=['n2n', 'ddw', 'iso', 'cryocare', 'icecream', 'cryocare_icecream'], default=None,
                    help='with --input denoised: which denoised_<method>/ (default: denoise.method)')
     s.add_argument('--apply', action='store_true', help='actually write the files')
     s.set_defaults(func=cmd_destripe)
