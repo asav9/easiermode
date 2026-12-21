@@ -154,6 +154,15 @@ def predict_command(work, raw_dir, names, angle_paths, gpu, out_dir):
         ev, od, an))
 
 
+def train_command(conf, gpus, log):
+    """icecream train on all GPUs. With more than one GPU, NCCL may not copy directly between GPUs: on some nodes
+    (seen on 2 x L40S) the first exchange then hangs for 10 min and training stops (SIGABRT). NCCL_P2P_DISABLE=1
+    sends the exchange through CPU memory instead (the model is small: no real slowdown). Not set when the user
+    has set NCCL_P2P_DISABLE already."""
+    env = 'NCCL_P2P_DISABLE=1 ' if len(gpus) > 1 and 'NCCL_P2P_DISABLE' not in os.environ else ''
+    return '%s%s train --config %s --device %s > %s 2>&1' % (env, EXE, conf, ','.join(map(str, gpus)), log)
+
+
 def parallel_command(cmds):
     """One shell command that starts every (command, log) at the same time and waits for all; its exit code is
     the last non-zero one. In braces, so the runner's 'activate env && cd work && ' prefix applies to all."""
@@ -246,8 +255,7 @@ def run(p, runner, gpus):
             runner.say('icecream: the earlier model is kept in %s/model_%s/' % (idir, stamp))
         conf = write_train_config(work, raw_dir, train_names, angle_paths, len(gpus), total)
         lp = os.path.join(DIR, 'train.log')
-        code = runner.run('%s train --config %s --device %s > %s 2>&1' % (
-            EXE, conf, ','.join(map(str, gpus)), lp))[0]
+        code = runner.run(train_command(conf, gpus, lp))[0]
         if code or not os.path.isfile(os.path.join(model_dir(work), 'config.json')) \
                 or not glob.glob(os.path.join(model_dir(work), 'model', '*.pt')):
             runner.say('ERROR: IceCream training failed (exit %d). Last lines of %s:' % (code, lp))

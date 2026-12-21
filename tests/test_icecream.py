@@ -141,3 +141,13 @@ def test_plan_shows_icecream_and_its_cost(tmp_path):
     assert any('IceCream: train a model on 1 tilt series' in x and 'denoise.icecream_train' in x for x in lines)
     cfg['denoise']['icecream_iterations'] = 10
     assert post.plan(cfg, lines.append, gpu_check=False)[1]
+
+
+def test_train_command_nccl(monkeypatch):
+    monkeypatch.delenv('NCCL_P2P_DISABLE', raising=False)
+    one = icecream.train_command('c.yaml', [0], 'icecream/train.log')
+    two = icecream.train_command('c.yaml', [0, 1], 'icecream/train.log')
+    assert one == 'icecream train --config c.yaml --device 0 > icecream/train.log 2>&1'
+    assert two.startswith('NCCL_P2P_DISABLE=1 icecream train ') and '--device 0,1' in two
+    monkeypatch.setenv('NCCL_P2P_DISABLE', '0')                # the user's own setting wins
+    assert not icecream.train_command('c.yaml', [0, 1], 'l').startswith('NCCL')
