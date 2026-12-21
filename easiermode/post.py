@@ -35,7 +35,8 @@ TRAIN_TIME = {'cryocare': 'about 1 h, once per project',
               'icecream': 'about 11.5 h on 1 GPU, about half on 2; once per project'}
 SEGMENT_INPUTS = ('raw', 'denoised')
 DENOISE_DEFAULTS = {'enabled': False, 'method': 'iso', 'output': None, 'overwrite': False, 'tta': 4,
-                    'cryocare_train': None, 'icecream_train': None, 'icecream_iterations': None}
+                    'cryocare_train': None, 'icecream_train': None, 'icecream_iterations': None,
+                    'destripe': False}
 SEGMENT_DEFAULTS = {'enabled': False, 'features': ['membrane'], 'input': 'raw', 'output': 'segmented',
                     'tta': 2, 'overwrite': False}
 
@@ -103,6 +104,7 @@ def post_settings(cfg, denoise=None, segment=None, method=None, ts=None):
         raise PostError('denoise.method is %r; use one of: %s' % (d['method'], ', '.join(DENOISE_METHODS)))
     d['output'] = d['output'] or 'denoised_%s' % d['method']
     d['overwrite'] = _bool(d['overwrite'], 'denoise.overwrite')
+    d['destripe'] = _bool(d['destripe'], 'denoise.destripe')
     for key in ('cryocare_train', 'icecream_train'):
         ct = d[key]
         if isinstance(ct, str):
@@ -278,6 +280,9 @@ def plan(cfg, log, denoise=None, segment=None, after_recon=False, gpu_check=True
         if n_done and not d['overwrite']:
             warnings.append('%d tomograms already in %s/ are kept and not redone; if the reconstruction changed, '
                             'set denoise.overwrite: true or rename that folder' % (n_done, d['output']))
+        if d['destripe']:
+            log('    [destripe  RUN ] easiermode destripe: %s/ -> %s_destriped/ (CPU, about 1 min per tomogram; '
+                'removes horizontal bands, see easiermode destripe --help)' % (d['output'], d['output']))
     else:
         log('    [denoise   skip] (denoise.enabled: false)')
     if g['enabled']:
@@ -362,6 +367,13 @@ def run_stages(cfg, p, log_path):
             if code or n == 0:
                 runner.say('ERROR: denoise failed (exit %d); segment is not started.' % code)
                 return 1
+        if p['denoise']['enabled'] and p['denoise']['destripe']:
+            from .destripe import run_folder
+            d = p['denoise']
+            runner.say('')
+            runner.say('==== destripe: %s/ -> %s_destriped/ (CPU) ====' % (d['output'], d['output']))
+            if run_folder(work, d['output'], d['output'] + '_destriped', p['patterns'], runner.say):
+                runner.say('WARNING: destripe did not finish for every tomogram (the denoised ones are not affected)')
         if p['segment']['enabled']:
             runner.say('')
             runner.say('==== segment: %s ====' % ', '.join(p['segment']['features']))

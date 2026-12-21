@@ -75,6 +75,8 @@ denoise:                      # after recon (also: easiermode post); GPU, about 
   cryocare_train: null        # cryocare only: tilt series to train on, ONE line, e.g. [TS_6_ts_004, TS_6_ts_008] (those with
                               #   the structure you care about); null = up to 5 from validation/pass_list.txt
   icecream_train: null        # icecream only: the same, for IceCream
+  destripe: false             # true = after denoising also write <output>_destriped/ without horizontal bands
+                              #   (slow brightness changes along Y seen on some lamellae; CPU; easiermode destripe)
   icecream_iterations: null   # icecream only: training iterations on ONE GPU (null = 50000, about 11.5 h); divided
                               #   by the number of GPUs (IceCream's multi-GPU training)
 

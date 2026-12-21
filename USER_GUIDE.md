@@ -174,6 +174,13 @@ Denoise (on the finished tomograms; about 3 min per tomogram with tta 4; easymod
   about 4 min per tomogram per GPU. Needs the IceCream env (scripts/install_icecream.sh).
 Denoised maps are for viewing, picking and segmentation; do subtomogram averaging on the raw tomograms.
 
+Horizontal bands (bright and dark stripes across the whole image, about 1-2 um apart, the same in every Z slice;
+seen on some lamellae, most visible after denoising) come from the tilt images, not from the sample.
+`easiermode destripe --config <work>/easiermode.yaml --apply` writes copies without them to
+`denoised_<method>_destriped/` (`--input raw` for the reconstructions -> `raw_destriped/`); with
+`destripe: true` under `denoise:` it runs after every denoising. CPU only, about 1 min per tomogram; only slow
+changes along Y that fill whole rows are removed (membranes, myelin layers and everything else stay).
+
 Segment (on the tomograms; about 1-3 min per tomogram per feature; pretrained easymode networks; writes one 3D
 mask per feature and tomogram). Any of: `membrane`, `ribosome`, `microtubule`, `actin`, `intermediate_filament`,
 `mitochondrion`, `mitochondrial_granule`, `nucleus`, `nuclear_envelope`, `npc` (nuclear pore), `chromatin`,

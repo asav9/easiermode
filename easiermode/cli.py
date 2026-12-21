@@ -135,6 +135,11 @@ def _add_post_switches(s):
     s.add_argument('--no-segment', dest='segment', action='store_false', help='skip segment')
 
 
+def cmd_destripe(args):
+    from .destripe import run_destripe
+    return run_destripe(_load(args), inp=args.input, apply=args.apply, method=args.method)
+
+
 def cmd_axis(args):
     from .axis import measure_axis, run_axis
     cfg = _load(args)
@@ -427,6 +432,17 @@ def build_parser():
     s.add_argument('--apply', action='store_true',
                    help='write <work>/validation/validation.csv, pass_list.txt and report.html')
     s.set_defaults(func=cmd_validate)
+
+    s = sub.add_parser('destripe', help='remove horizontal bands (slow brightness changes along Y, the same in every '
+                                        'Z slice) from tomograms; writes <folder>_destriped/ (CPU; dry-run unless --apply)')
+    s.add_argument('--config', default=None, help='path to easiermode.yaml (default: ./easiermode.yaml)')
+    s.add_argument('--input', default='denoised',
+                   help='denoised (default: the newest denoised_<method>/), raw (the reconstructions; output '
+                        'raw_destriped/) or a folder name in the work folder')
+    s.add_argument('--method', choices=['n2n', 'ddw', 'iso', 'cryocare', 'icecream'], default=None,
+                   help='with --input denoised: which denoised_<method>/ (default: denoise.method)')
+    s.add_argument('--apply', action='store_true', help='actually write the files')
+    s.set_defaults(func=cmd_destripe)
 
     s = sub.add_parser('status', help='show which stages are done / partial / not started')
     s.add_argument('--config', default=None, help='path to easiermode.yaml (default: ./easiermode.yaml)')
