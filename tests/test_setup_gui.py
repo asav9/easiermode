@@ -14,21 +14,36 @@ def _conda(home):
     return base
 
 
+def _repo(folder):
+    (folder / 'scripts').mkdir(parents=True)
+    (folder / 'environment.yml').write_text('')
+    (folder / 'scripts' / 'easy_install.sh').write_text('')
+
+
 def test_state_from_nothing_to_all_done(tmp_path):
     env = {'PATH': ''}
-    s = sg.state(str(tmp_path / 'tools'), env, str(tmp_path))
-    assert s['conda'][0] == 'missing'
+    folder = tmp_path / 'easiermode'
+    s = sg.state(str(folder), env, str(tmp_path))
+    assert s['conda'][0] == 'missing' and s['get'] == ('pending', 'will be cloned from GitHub into %s' % folder)
     base = _conda(tmp_path)
-    s = sg.state(str(tmp_path / 'tools'), env, str(tmp_path))
-    assert [s[k][0] for k in ('conda', 'env', 'tools', 'connect')] == ['done', 'todo', 'todo', 'todo']
+    _repo(folder)
+    s = sg.state(str(folder), env, str(tmp_path))
+    assert [s[k][0] for k in ('conda', 'get', 'env', 'tools', 'connect')] == ['done', 'done', 'pending', 'pending',
+                                                                              'pending']
     (base / 'envs' / 'easiermode' / 'conda-meta').mkdir(parents=True)
-    tools = tmp_path / 'tools'
-    tools.mkdir()
-    (tools / 'VERSIONS.txt').write_text('x')
+    (folder / 'tools').mkdir()
+    (folder / 'tools' / 'VERSIONS.txt').write_text('x')
     (tmp_path / '.easiermode').mkdir()
-    (tmp_path / '.easiermode' / 'settings.yaml').write_text('envs:\n  easymode: %s/envs/easymode\n' % tools)
-    s = sg.state(str(tools), env, str(tmp_path))
+    (tmp_path / '.easiermode' / 'settings.yaml').write_text('envs:\n  easymode: %s/tools/envs/easymode\n' % folder)
+    s = sg.state(str(folder), env, str(tmp_path))
     assert all(s[k][0] == 'done' for k in s), s
+    assert sg.default_folder(str(tmp_path)) == str(folder)
+
+
+def test_a_full_folder_that_is_not_easiermode_is_refused(tmp_path):
+    (tmp_path / 'data').mkdir()
+    (tmp_path / 'data' / 'x.mrc').write_text('')
+    assert sg.state(str(tmp_path / 'data'), {'PATH': ''}, str(tmp_path))['get'][0] == 'problem'
 
 
 def test_conda_found_from_conda_exe(tmp_path):
@@ -37,15 +52,17 @@ def test_conda_found_from_conda_exe(tmp_path):
 
 
 def test_command():
-    c = sg.command(os.path.join(sg.REPO, 'tools'), False, False, None)
-    assert c == ['bash', os.path.join(sg.REPO, 'scripts', 'easy_install.sh')]
-    c = sg.command('/lab/tools', True, True, '/c')
-    assert c[2:] == ['--apply', '--tools', '/lab/tools', '--no-missalignment', '--conda', '/c/etc/profile.d/conda.sh']
+    c = sg.command(sg.REPO, False, False, None)
+    assert c == ['bash', os.path.join(sg.REPO, 'scripts', 'easy_install.sh'), '--folder', sg.REPO]
+    c = sg.command('/lab/easiermode', True, True, '/c', 'hpc')
+    assert c[2:] == ['--apply', '--folder', '/lab/easiermode', '--site', 'hpc', '--no-missalignment', '--conda',
+                     '/c/etc/profile.d/conda.sh']
 
 
 def test_step_markers():
     st = None
-    for line, want in (('hello\n', None), ('== 1/3 conda env\n', 'env'), ('x\n', 'env'), ('== 2/3 tools\n', 'tools'),
+    for line, want in (('hello\n', None), ('== get easiermode  (clone\n', 'get'), ('== 1/3 conda env\n', 'env'),
+                       ('x\n', 'env'), ('== no GPU here\n', 'env'), ('== 2/3 tools\n', 'tools'),
                        ('== 3/3 connect\n', 'connect')):
         st = sg.step_of(line, st)
         assert st == want

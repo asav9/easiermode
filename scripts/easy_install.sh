@@ -6,29 +6,76 @@
 #   bash <repo>/scripts/easy_install.sh --apply    # does it (keep the terminal open; up to about 1 h)
 #
 # Options (normally none):
+#   --folder <folder>   the easiermode folder to use: a NEW (or empty) folder = easiermode is cloned from GitHub into
+#                       it and its tools go into <folder>/tools; an easiermode folder that exists (e.g. your lab's,
+#                       with tools/ inside) = it is used as it is (default: the folder this script is in)
+#   --site <name>       workstation or hpc (default: hpc if Slurm's sbatch is found, else workstation)
 #   --tools <folder>    use a tool install that exists already (e.g. your lab's) instead of <repo>/tools
 #   --no-missalignment  install the tools without MissAlignment (11 GB less)
 #   --conda <conda.sh>  <conda>/etc/profile.d/conda.sh (default: the conda of this terminal)
 #
-# Needs: conda (conda --version works), internet, about 40 GB free next to the repo, and, only when the tools are
-# installed here, a GPU (a workstation, or on an HPC an interactive GPU session). Details: USER_GUIDE.md section 3.
+# Needs: conda (conda --version works), internet and about 40 GB free. No GPU needed to install (without one,
+# conda is told CUDA 12.9: the GPU machines that later run the tools need driver >= 570). USER_GUIDE.md section 3.
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Van Andel Institute. Free software under the GNU GPL v3 or later: see LICENSE and NOTICE.md.
 set -Eeuo pipefail
 
 REPO="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
-APPLY=0; TOOLS=; TOOLS_ARGS=(); CONDA_SH=
+URL=https://github.com/barca2625EM/easiermode.git
+APPLY=0; TOOLS=; TOOLS_ARGS=(); CONDA_SH=; FOLDER=; SITE=; PASS=()
 while [ $# -gt 0 ]; do
   case "$1" in
+    --folder) FOLDER="$2"; shift; shift; continue ;;
     --apply) APPLY=1 ;;
-    --tools) TOOLS="$2"; shift ;;
+    --tools) TOOLS="$2"; PASS+=("$1"); shift ;;
     --no-missalignment) TOOLS_ARGS+=(--no-missalignment) ;;
-    --conda) CONDA_SH="$2"; shift ;;
-    -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
+    --conda) CONDA_SH="$2"; PASS+=("$1"); shift ;;
+    --site) SITE="$2"; PASS+=("$1"); shift ;;
+    -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
     *) echo "unknown option: $1 (see: bash $0 --help)"; exit 2 ;;
   esac
-  shift
+  PASS+=("$1"); shift
 done
+case "$SITE" in ''|workstation|hpc) ;; *) echo "--site: workstation or hpc, not $SITE"; exit 2 ;; esac
+
+# Installing needs no GPU. Only conda asks for one: warp's PyTorch is a CUDA 12.9 build, and without a GPU driver
+# here conda refuses it ("nothing provides __cuda"). Tell conda the CUDA of the GPU machines that will RUN the tools
+# (they need driver >= 570, which supports CUDA 12.x).
+if [ -z "${CONDA_OVERRIDE_CUDA+x}" ] && ! { command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L 2>/dev/null | grep -q '^GPU'; }; then
+  export CONDA_OVERRIDE_CUDA=12.9
+  echo "== no GPU here: fine for installing; CONDA_OVERRIDE_CUDA=12.9 (the GPU machines that run the tools need driver >= 570)"
+fi
+
+# another easiermode folder: use it as it is, or clone easiermode into a new one, then continue with ITS script
+if [ -n "$FOLDER" ] && [ "$(readlink -m "$FOLDER")" != "$REPO" ]; then
+  FOLDER="$(readlink -m "$FOLDER")"
+  if [ -f "$FOLDER/environment.yml" ] && [ -f "$FOLDER/scripts/easy_install.sh" ]; then
+    echo "== get easiermode: $FOLDER is an easiermode folder already; using it"
+    exec bash "$FOLDER/scripts/easy_install.sh" "${PASS[@]}"
+  fi
+  if [ -e "$FOLDER" ] && { [ ! -d "$FOLDER" ] || [ -n "$(ls -A "$FOLDER" 2>/dev/null)" ]; }; then
+    echo "STOP: $FOLDER exists, is not empty and is not an easiermode folder."
+    echo "      Give a new folder (easiermode is cloned into it) or an easiermode folder (e.g. your lab's)."
+    exit 1
+  fi
+  PARENT="$(dirname "$FOLDER")"
+  while [ ! -d "$PARENT" ]; do PARENT="$(dirname "$PARENT")"; done     # nearest folder that exists (dry-run makes none)
+  echo "== get easiermode  (clone $URL into $FOLDER)"
+  ok=1
+  command -v git >/dev/null 2>&1 || { echo "   STOP  git is missing"; ok=0; }
+  [ -w "$PARENT" ] || { echo "   STOP  cannot write in $PARENT"; ok=0; }
+  echo "   info  free disk there: $(df -BG --output=avail "$PARENT" | tail -1 | tr -d ' ') (needs about 40 GB)"
+  [ $ok = 1 ] || { echo; echo "Stopped because of the STOP line(s) above. Nothing was changed."; exit 1; }
+  echo "   then, in it: 1. conda env, 2. tools into $FOLDER/tools (about 35 GB, 30-60 min), 3. connect"
+  if [ $APPLY = 0 ]; then
+    echo
+    echo "RESULT: dry-run. Nothing was changed. If the plan looks right, run the same with --apply."
+    exit 0
+  fi
+  mkdir -p "$(dirname "$FOLDER")"
+  git clone "$URL" "$FOLDER"
+  exec bash "$FOLDER/scripts/easy_install.sh" "${PASS[@]}"
+fi
 [ -z "$TOOLS" ] && TOOLS="$REPO/tools"
 TOOLS="$(readlink -m "$TOOLS")"
 ENV=easiermode
@@ -56,7 +103,7 @@ HAVE_ENV=0
 conda env list | awk '{print $1}' | grep -qx "$ENV" && HAVE_ENV=1
 HAVE_TOOLS=0
 [ -f "$TOOLS/VERSIONS.txt" ] && HAVE_TOOLS=1
-SITE=workstation; command -v sbatch >/dev/null 2>&1 && SITE=hpc
+if [ -z "$SITE" ]; then SITE=workstation; command -v sbatch >/dev/null 2>&1 && SITE=hpc; fi
 
 echo
 echo "== Plan"

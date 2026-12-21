@@ -44,7 +44,7 @@ Update later (your own clone; a lab's shared folder is updated by the person who
 `git -C <easiermode> pull`. Your tools and settings stay; no reinstall.
 
 The tools (WarpTools, easymode, AreTomo3, MissAlignment): already in `<easiermode>/tools` when your lab installed
-them; nothing to do. Nobody installed them yet: `USER_GUIDE.md` 3c (about 35 GB, 30-60 min, on a GPU machine).
+them; nothing to do. Nobody installed them yet: `USER_GUIDE.md` 3c (about 35 GB, 30-60 min; no GPU needed to install).
 
 ## 2. Setup (once per person; may be skipped: the first run does it)
 ```bash

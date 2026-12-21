@@ -234,15 +234,16 @@ bash ~/easiermode/scripts/easy_install.sh            # checks and shows the plan
 bash ~/easiermode/scripts/easy_install.sh --apply    # does it: 3b env, 3c tools, 3d+3e setup
 ```
 It makes the `easiermode` conda env (or re-links an existing one), installs the tools into
-`~/easiermode/tools` with `install_tools.sh` (skipped when `tools/VERSIONS.txt` exists; needs a GPU machine,
-30-60 min) and runs `easiermode setup --apply`. A tool install that exists elsewhere (your lab's): add
+`~/easiermode/tools` with `install_tools.sh` (skipped when `tools/VERSIONS.txt` exists; 30-60 min; no GPU needed:
+without one conda is told CUDA 12.9, and the GPU machines that run the tools need driver >= 570) and runs `easiermode setup --apply`. A tool install that exists elsewhere (your lab's): add
 `--tools <tools folder>` to both lines; nothing big is installed then (about 3 min). Steps already done are
 skipped, so after an error fix the cause and run the same line again. Expect at the end `Done. easiermode is
 installed and connected to its tools.` Then `conda activate easiermode` and `easiermode gui` (or section 4).
 HPC batch-job users still do 3f once. The sections below are the same steps one by one.
 The same with buttons, in a window (a desktop, or an Open OnDemand interactive desktop): `bash
 ~/easiermode/scripts/setup_gui.sh` ("Check", then "Install"; each step's progress at the bottom). It needs only
-conda. Later it is also the Setup tab of `easiermode gui`.
+conda. There you give the easiermode folder: a new folder gets easiermode cloned into it, your lab's easiermode
+folder is used as it is (terminal: `--folder <folder>`). Later it is also the Setup tab of `easiermode gui`.
 
 On the HPC first log in: `ssh <user name>@<cluster login host>`.
 

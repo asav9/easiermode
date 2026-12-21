@@ -20,8 +20,8 @@ what went wrong and what to do. It is an independent helper; it is not part of e
 
 New to conda and the terminal? This is the easiest way: one script makes your easiermode env, installs the
 tools into `tools/` inside the easiermode folder, and connects the two. You need `conda` (`conda --version`
-prints a version; if not: `USER_GUIDE.md` 3a) and, the first time the tools are installed, a GPU machine (a
-workstation, or on an HPC an interactive GPU session).
+prints a version; if not: `USER_GUIDE.md` 3a), internet and about 40 GB. No GPU is needed to install (the
+machines that later run the tools need an NVIDIA GPU with driver 570 or newer).
 
 ```bash
 git clone https://github.com/barca2625EM/easiermode.git ~/easiermode
@@ -32,7 +32,9 @@ bash ~/easiermode/scripts/easy_install.sh --apply
 The second line only checks and shows the plan; the third does it (up to about 1 h, keep the terminal open).
 Prefer a window (a desktop, or an Open OnDemand interactive desktop on an HPC)? After the `git clone` line,
 `bash ~/easiermode/scripts/setup_gui.sh` opens the same install with buttons ("Check", then "Install") and
-shows each step's progress at the bottom; it needs only conda, nothing else installed yet.
+shows each step's progress; it needs only conda, nothing else installed yet. There you give the easiermode
+folder: a new folder gets easiermode cloned into it (and its tools), your lab's easiermode folder is used as it is.
+In the terminal the same is `--folder <folder>`.
 Your lab already has a tool install? Add `--tools <its tools folder>` to both lines: then it takes about 3
 minutes and installs nothing big. Steps already done are skipped, so after an error fix the cause and run the
 same line again. When it says `Done`, start with:
