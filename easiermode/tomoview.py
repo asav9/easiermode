@@ -61,6 +61,30 @@ def tomograms(work, rel):
     return sorted((ts_name(f), os.path.join(d, f)) for f in _mrcs(d))
 
 
+def versions(work):
+    """{label: {tilt series: file path}} for every source of sources(work), in the same order."""
+    return {label: dict(tomograms(work, rel)) for label, rel in sources(work)}
+
+
+def short(label):
+    """Short name of a source for small text: 'recon', 'iso', 'cryocare_icecream', ..."""
+    if label == 'reconstruction':
+        return 'recon'
+    return label[len('denoised_'):] if label.startswith('denoised_') else label
+
+
+def other_versions(vers, ts, shown):
+    """Short names of the other sources that have this tilt series (not `shown`)."""
+    return [short(lab) for lab, d in vers.items() if lab != shown and ts in d]
+
+
+def z_in(z, nz_from, nz_to):
+    """Slice z of a tomogram with nz_from slices, as the same height in one with nz_to slices."""
+    if nz_from <= 1 or nz_to <= 1:
+        return 0
+    return max(0, min(nz_to - 1, int(round(z * (nz_to - 1) / float(nz_from - 1)))))
+
+
 def metrics(work):
     """{tilt series: row of validation/validation.csv} ({} if there is no report)."""
     p = os.path.join(work, 'validation', 'validation.csv')

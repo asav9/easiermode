@@ -111,3 +111,13 @@ def test_post_skips_excluded(tmp_path):
     assert p['skipped'] == ['TS_1_ts_01']
     assert p['patterns'] == ['TS_1_ts_010_10.00Apx.mrc', 'TS_2_ts_001_10.00Apx.mrc']
     assert post.post_settings(cfg, ts=['TS_1_ts_01'])['patterns'] == ['TS_1_ts_01_10.00Apx.mrc']   # named wins
+
+
+def test_versions_and_compare_helpers(tmp_path):
+    w = _project(tmp_path)
+    v = tv.versions(w)
+    assert list(v) == ['reconstruction', 'denoised_cryocare_icecream', 'denoised_iso']
+    assert tv.other_versions(v, 'TS_1_ts_01', 'reconstruction') == ['cryocare_icecream', 'iso']
+    assert tv.other_versions(v, 'TS_2_ts_001', 'denoised_iso') == ['recon']
+    assert tv.short('denoised_icecream_destriped') == 'icecream_destriped'
+    assert tv.z_in(5, 11, 11) == 5 and tv.z_in(5, 11, 21) == 10 and tv.z_in(10, 11, 1) == 0

@@ -4,8 +4,9 @@
 
 A grid of central slices of one project's tomograms (reconstruction or a denoised_*/ version) with the validation
 numbers, a keep/exclude box per tilt series (saved at once in <work>/tomogram_choice.txt), a large view (XY with a
-Z slider, XZ, open in 3dmod) and a card to move excluded files or a whole denoised version to <work>/_excluded/
-(after showing what and how many GB; "Put everything back" undoes it). Nothing is ever deleted here.
+Z slider, XZ, open in 3dmod; "Compare with" shows a second version side by side at the same Z), a line "also:"
+per tomogram naming its other versions, and a card to move excluded files or a whole denoised version to
+<work>/_excluded/ (after showing what and how many GB; "Put everything back" undoes it). Nothing is ever deleted here.
 """
 
 import base64
@@ -70,7 +71,8 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
     body = page('Tomograms')
     SMALL, BOLD = (FAM, 9), (FAM, 10, 'bold')
     GRAY, RED, GREEN = '#6b7280', '#c62828', '#1a7f37'
-    st = {'work': '', 'items': [], 'metrics': {}, 'choice': {}, 'cells': {}, 'imgs': {}, 'gen': 0, 'shown': ''}
+    st = {'work': '', 'items': [], 'metrics': {}, 'choice': {}, 'cells': {}, 'imgs': {}, 'gen': 0, 'shown': '',
+          'vers': {}, 'compare': ''}
 
     # -- card: project and what to show --
     _, c0 = card(body, 'Project')
@@ -104,8 +106,10 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
     ttk.Button(row2, text='Exclude the flagged ones', command=lambda: exclude_flagged()).pack(side='left')
     count = tk.StringVar(value='')
     tk.Label(row2, textvariable=count, font=BOLD, fg='#2f55d4', bg='white').pack(side='right')
-    tk.Label(c0, text='Click a picture for a large view. Unticked = excluded: easiermode post skips it (saved at once '
-                      'in <working folder>/tomogram_choice.txt). Nothing is deleted here.',
+    tk.Label(c0, text='Show: the reconstruction or a denoised version ("also:" under a picture = the other versions '
+                      'of it). Click a picture for a large view; there "Compare with" puts a second version beside '
+                      'it.\nUnticked = excluded: easiermode post skips it (saved at once in <working folder>/'
+                      'tomogram_choice.txt). Nothing is deleted here.',
              font=SMALL, fg=GRAY, bg='white', justify='left').grid(row=2, column=0, columnspan=4, sticky='w',
                                                                   pady=(4, 0))
 
@@ -170,6 +174,7 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
         add_recent(w)
         wbox['values'] = recent_projects()
         srcs = tv.sources(w)
+        st['vers'] = tv.versions(w)
         sbox['values'] = [s for s, _ in srcs]
         if svar.get() not in sbox['values']:
             svar.set(srcs[0][0] if srcs else '')
@@ -202,16 +207,18 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
             c['frame'].destroy()
         st['cells'], st['imgs'] = {}, {}
         msg.set('')
-        ncol = max(1, (canvas.winfo_width() or 1000) // (CELL + 24))
         for i, (ts, path) in enumerate(items):
             f = tk.Frame(grid, bg='white', highlightthickness=3)
-            f.grid(row=1 + i // ncol, column=i % ncol, padx=4, pady=4, sticky='n')
             pic = tk.Label(f, text='...', width=CELL // 8, height=CELL // 18, bg='#eef0f3', cursor='hand2')
             pic.pack()
             pic.bind('<Button-1>', lambda e, ts=ts: large(ts))
             tk.Label(f, text=ts, font=BOLD, bg='white').pack(anchor='w', padx=4)
             tk.Label(f, text=tv.metric_text(st['metrics'].get(ts)), font=SMALL, fg=GRAY, bg='white',
                      wraplength=CELL, justify='left').pack(anchor='w', padx=4)
+            others = tv.other_versions(st['vers'], ts, svar.get())
+            if others:
+                tk.Label(f, text='also: ' + ' · '.join(others), font=SMALL, fg='#2f55d4', bg='white',
+                         wraplength=CELL, justify='left').pack(anchor='w', padx=4)
             keep = tk.BooleanVar(value=st['choice'].get(ts) != 'exclude')
             ttk.Checkbutton(f, text='keep', variable=keep, command=lambda ts=ts: toggled(ts)).pack(anchor='w',
                                                                                                   padx=4)
@@ -220,6 +227,8 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
                 wdg.bind('<Button-5>', wheel)
             st['cells'][ts] = {'frame': f, 'pic': pic, 'keep': keep}
             paint(ts)
+        st['ncol'] = 0
+        place()
         counts()
         canvas.yview_moveto(0)
 
@@ -235,6 +244,20 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
                     continue
                 root.after(0, put_thumb, gen, ts, p)
         threading.Thread(target=make, daemon=True).start()
+
+    def place(*a):
+        """Put the cells in as many columns as fit (again when the window changes width)."""
+        width = canvas.winfo_width()
+        if width < CELL:                                    # not drawn yet: use the window's width
+            width = max(root.winfo_width() - 80, 1000)
+        ncol = max(1, width // (CELL + 24))
+        if ncol == st.get('ncol'):
+            return
+        st['ncol'] = ncol
+        for i, (ts, _) in enumerate(st['items']):
+            if ts in st['cells']:
+                st['cells'][ts]['frame'].grid(row=1 + i // ncol, column=i % ncol, padx=4, pady=4, sticky='n')
+    canvas.bind('<Configure>', place)
 
     def put_thumb(gen, ts, p):
         if gen != st['gen'] or ts not in st['cells']:
@@ -286,13 +309,16 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
                 set_keep(ts, False)
 
     # ---------------- large view ----------------
-    def large(ts):
+    def large(ts, z0=None):
         names = [t for t, _ in st['items']]
         path = dict(st['items']).get(ts)
         if not path:
             return
+        shown = svar.get()
+        others = [lab for lab, d in st['vers'].items() if lab != shown and ts in d]
+        cmp_lab = st['compare'] if st['compare'] in others else ''
         top = tk.Toplevel(root)
-        top.title('%s  (%s)' % (ts, svar.get()))
+        top.title('%s  (%s%s)' % (ts, shown, ' vs ' + cmp_lab if cmp_lab else ''))
         top.configure(bg='white')
         nz = tv.shape(path)[0]
         hdr = tk.Frame(top, bg='white')
@@ -303,27 +329,59 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
         keep = tk.BooleanVar(value=st['choice'].get(ts) != 'exclude')
         ttk.Checkbutton(hdr, text='keep', variable=keep, command=lambda: set_keep(ts, keep.get())).pack(
             side='right')
-        main = tk.Frame(top, bg='white')                 # XY (with Z) on the left, XZ and the buttons right
+        cvar = tk.StringVar(value=cmp_lab or '(none)')
+        cbox = ttk.Combobox(hdr, textvariable=cvar, values=['(none)'] + others, state='readonly', width=28)
+        cbox.pack(side='right', padx=(6, 16))
+        tk.Label(hdr, text='Compare with', bg='white').pack(side='right')
+        if not others:
+            cbox.config(state='disabled')
+
+        def compare(*a):
+            st['compare'] = '' if cvar.get() == '(none)' else cvar.get()
+            z = zvar.get()
+            top.destroy()
+            large(ts, z)
+        cbox.bind('<<ComboboxSelected>>', compare)
+
+        panels = [(shown, path, nz)]
+        if cmp_lab:
+            p2 = st['vers'][cmp_lab][ts]
+            panels.append((cmp_lab, p2, tv.shape(p2)[0]))
+        main = tk.Frame(top, bg='white')
         main.pack(fill='both', padx=10)
-        left = tk.Frame(main, bg='white')
-        left.pack(side='left', anchor='n')
-        right = tk.Frame(main, bg='white')
-        right.pack(side='left', anchor='n', padx=(12, 0))
-        xy_lab = tk.Label(left, bg='black')
-        xy_lab.pack()
-        zvar = tk.IntVar(value=nz // 2)
+        xy_labs, xz_labs = [], []
+        if cmp_lab:                                      # two columns: name, XY, XZ each; one Z slider below
+            for i, (lab, _, _) in enumerate(panels):
+                tk.Label(main, text=lab, font=BOLD, bg='white').grid(row=0, column=i, sticky='w', padx=4)
+                xy_labs.append(tk.Label(main, bg='black'))
+                xy_labs[-1].grid(row=1, column=i, padx=4, sticky='n')
+                xz_labs.append(tk.Label(main, bg='black'))
+                xz_labs[-1].grid(row=2, column=i, padx=4, pady=(4, 0), sticky='n')
+            left = right = tk.Frame(top, bg='white')
+            left.pack(fill='x', padx=10)
+            xy_size = 540
+        else:                                            # XY (with Z) on the left, XZ and the buttons right
+            left = tk.Frame(main, bg='white')
+            left.pack(side='left', anchor='n')
+            right = tk.Frame(main, bg='white')
+            right.pack(side='left', anchor='n', padx=(12, 0))
+            xy_labs.append(tk.Label(left, bg='black'))
+            xy_labs[-1].pack()
+            xy_size = 620
+        zvar = tk.IntVar(value=nz // 2 if z0 is None else max(0, min(nz - 1, z0)))
         ztxt = tk.StringVar(value='')
         zrow = tk.Frame(left, bg='white')
         zrow.pack(fill='x')
         tk.Label(zrow, text='Z', bg='white').pack(side='left')
         scale = ttk.Scale(zrow, from_=0, to=nz - 1, orient='horizontal')
-        scale.set(nz // 2)
+        scale.set(zvar.get())
         scale.pack(side='left', fill='x', expand=True, padx=6)
         tk.Label(zrow, textvariable=ztxt, width=12, bg='white').pack(side='left')
-        tk.Label(right, text='XZ (through the middle of Y; Z up)', font=SMALL, fg=GRAY, bg='white').pack(
-            anchor='w')
-        xz_lab = tk.Label(right, bg='black')
-        xz_lab.pack(anchor='w')
+        if not cmp_lab:
+            tk.Label(right, text='XZ (through the middle of Y; Z up)', font=SMALL, fg=GRAY, bg='white').pack(
+                anchor='w')
+            xz_labs.append(tk.Label(right, bg='black'))
+            xz_labs[-1].pack(anchor='w')
         refs = {'job': None}
 
         def draw():
@@ -331,8 +389,9 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
             z = int(float(scale.get()))
             zvar.set(z)
             ztxt.set('%d / %d' % (z + 1, nz))
-            refs['xy'] = photo(tv.xy(path, z, size=620))
-            xy_lab.config(image=refs['xy'])
+            for i, (lab, p, n) in enumerate(panels):
+                refs['xy%d' % i] = photo(tv.xy(p, tv.z_in(z, nz, n), size=xy_size))
+                xy_labs[i].config(image=refs['xy%d' % i])
 
         def later():
             if refs['job']:
@@ -340,10 +399,13 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
             refs['job'] = top.after(120, draw)
         scale.config(command=lambda v: later())
         draw()
-        refs['xz'] = photo(tv.xz(path, size=520))
-        xz_lab.config(image=refs['xz'])
-        tk.Label(right, text='Z slider: scroll through the XY slices. Keys: Left / Right = previous / next '
-                             'tomogram, Esc = close.', font=SMALL, fg=GRAY, bg='white', wraplength=500,
+        for i, (lab, p, n) in enumerate(panels):         # XZ as wide as the XY picture (side by side) or 520 px
+            size = refs['xy%d' % i].width() if cmp_lab else 520
+            refs['xz%d' % i] = photo(tv.xz(p, size=size))
+            xz_labs[i].config(image=refs['xz%d' % i])
+        tk.Label(right, text='Z slider: scroll through the XY slices%s. Keys: Left / Right = previous / next '
+                             'tomogram, Esc = close.' % (' (both pictures, same height)' if cmp_lab else ''),
+                 font=SMALL, fg=GRAY, bg='white', wraplength=1000 if cmp_lab else 500,
                  justify='left').pack(anchor='w', pady=(10, 0))
         bar = tk.Frame(right, bg='white')
         bar.pack(fill='x', pady=8)
@@ -357,7 +419,7 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
         ttk.Button(bar, text='Next >', command=lambda: go(1)).pack(side='left', padx=6)
         imod = shutil.which('3dmod')
         b = ttk.Button(bar, text='Open in 3dmod', command=lambda: subprocess.Popen(
-            [imod, path], start_new_session=True, stdin=subprocess.DEVNULL))
+            [imod] + [p for _, p, _ in panels], start_new_session=True, stdin=subprocess.DEVNULL))
         b.pack(side='left', padx=6)
         if not imod:
             b.config(state='disabled')

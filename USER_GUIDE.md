@@ -468,7 +468,9 @@ easiermode status --config $P
 
 Look at one tomogram (IMOD `3dmod`, napari) before using the rest.
 With a desktop, the Tomograms tab of `easiermode gui` shows the central slice of every tomogram (or of one
-denoised version) with its validation numbers; click one for a large view. Untick "keep" for the bad ones: they
+denoised version, picked in "Show") with its validation numbers; "also:" under a picture names the other versions
+of that tomogram. Click one for a large view; there "Compare with" shows a second version (for example the
+reconstruction next to a denoised one) side by side at the same Z. Untick "keep" for the bad ones: they
 are written to `<work>/tomogram_choice.txt` and `easiermode post` skips them. Need disk space? Its "Tidy up" card
 MOVES the files of excluded tilt series, or a whole `denoised_*/` version you compared and do not need, to
 `<work>/_excluded/` (it shows what and how many GB first; "Put everything back" undoes it). Delete `_excluded/`
