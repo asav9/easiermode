@@ -305,7 +305,15 @@ def main(work=None):
     import tkinter.font as tkfont
     FAM = tkfont.nametofont('TkDefaultFont').actual('family')   # ('TkDefaultFont', 10) would be no font at all
     MONO = tkfont.nametofont('TkFixedFont').actual('family')
-    root.geometry('980x760')
+    root.geometry('1150x1000')
+    PAGE, CARD, GRAY, HEAD = '#f4f5f7', 'white', '#6b7280', '#4a5160'
+    sty = ttk.Style(root)
+    for w in ('TFrame', 'TLabel', 'TCheckbutton', 'TRadiobutton'):   # ttk widgets sit on the white cards
+        sty.configure(w, background=CARD)
+    sty.map('TCheckbutton', background=[('active', CARD)])
+    sty.map('TRadiobutton', background=[('active', CARD)])
+    sty.configure('Hint.TLabel', foreground=GRAY, font=(FAM, 9))
+    sty.configure('Bold.TLabel', font=(FAM, 10, 'bold'))
     nb = ttk.Notebook(root)
     nb.pack(fill='both', expand=True, padx=6, pady=6)
     var = {k: (tk.BooleanVar(value=val) if isinstance(val, bool) else tk.StringVar(value=val))
@@ -350,27 +358,50 @@ def main(work=None):
         from_text()
         return box
 
-    def progress_panel(parent, row, cols, height=5):
-        """A compact progress view (overall bar + stages of `easiermode status`) at the bottom of a tab.
+    def page(title):
+        """A tab: grey page, its content column."""
+        pg = tk.Frame(nb, bg=PAGE)
+        nb.add(pg, text=title)
+        body = tk.Frame(pg, bg=PAGE)
+        body.pack(fill='both', expand=True, padx=24, pady=6)
+        return body
+
+    def card(body, title, expand=False, right=None):
+        """A white card with an upper-case title; returns (header frame, content frame)."""
+        c = tk.Frame(body, bg=CARD, highlightthickness=1, highlightbackground='#d8dbe0')
+        c.pack(fill='both' if expand else 'x', expand=expand, pady=4)
+        top = tk.Frame(c, bg=CARD)
+        top.pack(fill='x', padx=14, pady=(8, 2))
+        tk.Label(top, text=title.upper(), font=(FAM, 10, 'bold'), fg=HEAD, bg=CARD).pack(side='left')
+        inner = tk.Frame(c, bg=CARD)
+        inner.pack(fill='both', expand=expand, padx=14, pady=(0, 10))
+        return top, inner
+
+    def dark_text(parent, height):
+        t = tk.Text(parent, height=height, wrap='word', font=(MONO, 9), bg='#1e1f24', fg='#e6e6e6',
+                    insertbackground='#e6e6e6', relief='flat', padx=8, pady=6)
+        t.pack(fill='both', expand=True)
+        return t
+
+    def progress_panel(body, height=4):
+        """The project's progress as a card at the bottom of a tab (bar + percent + stages of `easiermode status`).
         Returns (refresh, follow): follow(True) refreshes every AUTO_REFRESH_S while a run goes on."""
-        head = ttk.Frame(parent)
-        head.grid(row=row, column=0, columnspan=cols, sticky='we', pady=(6, 0))
-        ttk.Label(head, text='Progress', font=(FAM, 10, 'bold')).pack(side='left')
-        bar = ttk.Progressbar(head, maximum=100, length=300)
-        bar.pack(side='left', padx=8)
+        head, inner = card(body, 'Progress')
         pct = tk.StringVar(value='-- %')
-        ttk.Label(head, textvariable=pct, font=(FAM, 11, 'bold')).pack(side='left')
         note = tk.StringVar(value='')
-        ttk.Label(head, textvariable=note, foreground='gray40').pack(side='left', padx=8)
         auto = tk.BooleanVar(value=False)
         ttk.Button(head, text='Refresh', command=lambda: refresh()).pack(side='right')
         ttk.Checkbutton(head, text='every %d min' % (AUTO_REFRESH_S // 60), variable=auto,
                         command=lambda: follow(auto.get())).pack(side='right', padx=6)
-        tv = ttk.Treeview(parent, columns=('state', 'pct', 'detail'), height=height)
+        tk.Label(head, textvariable=note, font=(FAM, 9), fg=GRAY, bg=CARD).pack(side='right', padx=8)
+        tk.Label(head, textvariable=pct, font=(FAM, 10, 'bold'), fg='#2f55d4', bg=CARD).pack(side='right')
+        bar = ttk.Progressbar(head, maximum=100, length=220)
+        bar.pack(side='right', padx=8)
+        tv = ttk.Treeview(inner, columns=('state', 'pct', 'detail'), height=height)
         for c, t, w in (('#0', 'stage', 240), ('state', 'state', 90), ('pct', '%', 50), ('detail', 'detail', 460)):
             tv.heading(c, text=t)
             tv.column(c, width=w, anchor='e' if c == 'pct' else 'w')
-        tv.grid(row=row + 1, column=0, columnspan=cols, sticky='we', pady=(2, 0))
+        tv.pack(fill='x')
         st = {'busy': False, 'follow': False}
 
         def refresh():
@@ -415,20 +446,15 @@ def main(work=None):
     setup_stop, setup_busy = setup_gui.build(root, nb, tk, ttk, messagebox, filedialog)
 
     # ---------------- Project tab ----------------
-    pf = ttk.Frame(nb, padding=8)
-    nb.add(pf, text='Project: make the commands')
-    pf.columnconfigure(1, weight=1)
-    row = [0]
+    pbody = page('Project: make the commands')
 
-    def line(label, widget, hint='', browse=None):
-        r = row[0]
-        ttk.Label(pf, text=label).grid(row=r, column=0, sticky='w', pady=2)
+    def line(parent, r, label, widget, hint='', browse=None):
+        ttk.Label(parent, text=label).grid(row=r, column=0, sticky='w', pady=2, padx=(0, 10))
         widget.grid(row=r, column=1, sticky='we', pady=2)
         if browse:
-            ttk.Button(pf, text='Browse...', command=browse).grid(row=r, column=2, padx=4)
+            ttk.Button(parent, text='Browse...', command=browse).grid(row=r, column=2, padx=(6, 0))
         if hint:
-            ttk.Label(pf, text=hint, foreground='gray40').grid(row=r, column=3, sticky='w', padx=4)
-        row[0] += 1
+            ttk.Label(parent, text=hint, style='Hint.TLabel').grid(row=r, column=3, sticky='w', padx=(10, 0))
 
     def pick_dir(key):
         def f():
@@ -446,53 +472,52 @@ def main(work=None):
                 var[key].set(p)
         return f
 
-    ttk.Label(pf, text='Folders (full paths)', font=(FAM, 10, 'bold')).grid(row=row[0], column=0,
-                                                                                    sticky='w', pady=(0, 4))
-    row[0] += 1
-    line('Raw data folder', ttk.Entry(pf, textvariable=var['src']), 'movies + .mdoc (read only)', pick_dir('src'))
-    line('Working folder', ttk.Entry(pf, textvariable=var['work']), 'all results go here', pick_dir('work'))
-    ttk.Label(pf, text='Optics', font=(FAM, 10, 'bold')).grid(row=row[0], column=0, sticky='w',
-                                                                         pady=(10, 4))
-    row[0] += 1
-    line('Pixel size (A/px)', ttk.Entry(pf, textvariable=var['apix'], width=12),
-         'of the movie frames; Krios K3 super-res 0.925')
-    line('Dose per tilt (e/A^2)', ttk.Entry(pf, textvariable=var['dose'], width=12),
-         'per TILT; empty = easiermode estimates it')
-    line('Tilt axis (deg)', ttk.Entry(pf, textvariable=var['tilt_axis'], width=12),
-         '%s = Krios K3; other microscope: ask' % cfgmod.DEFAULT_TILT_AXIS)
-    line('Thickness (A)', ttk.Entry(pf, textvariable=var['thickness'], width=12),
-         'tomogram thickness; 3000 = 300 nm, 4000 thick lamella')
-    line('Gain reference', ttk.Entry(pf, textvariable=var['gain']), 'empty = found automatically; none = no gain',
+    _, cd = card(pbody, 'Data (full paths)')
+    cd.columnconfigure(1, weight=1)
+    line(cd, 0, 'Raw data folder', ttk.Entry(cd, textvariable=var['src']), 'movies + .mdoc (read only)',
+         pick_dir('src'))
+    line(cd, 1, 'Working folder', ttk.Entry(cd, textvariable=var['work']), 'all results go here', pick_dir('work'))
+    line(cd, 2, 'Gain reference', ttk.Entry(cd, textvariable=var['gain']), 'empty = found automatically',
          pick_file('gain'))
-    ttk.Label(pf, text='Processing', font=(FAM, 10, 'bold')).grid(row=row[0], column=0, sticky='w',
-                                                                             pady=(10, 4))
-    row[0] += 1
-    line('Computer', ttk.Combobox(pf, textvariable=var['site'], values=('', 'workstation', 'hpc'), width=14,
-                                  state='readonly'), 'empty = the one easiermode setup remembered')
-    line('MissAlignment', ttk.Combobox(pf, textvariable=var['missalignment'], values=MISSALIGN, width=14,
-                                       state='readonly'), 'pretrained: better alignment, about +2 h GPU')
-    dn_hint = ttk.Label(pf, text=DENOISE_HELP['off'], foreground='gray40')
-    dn = ttk.Combobox(pf, textvariable=var['denoise'], values=DENOISE, width=14, state='readonly')
-    line('Denoise', dn)
-    dn_hint.grid(row=row[0] - 1, column=3, sticky='w', padx=4)
-    var['denoise'].trace_add('write', lambda *a: dn_hint.config(text=DENOISE_HELP.get(var['denoise'].get(), '')))
-    line('Segmentation', ttk.Checkbutton(pf, text='Segment these features (as many as you like):',
-                                         variable=var['segment']))
-    feature_picker(pf, var['features']).grid(row=row[0], column=1, columnspan=3, sticky='w')
-    row[0] += 1
-    line('Tools folder (first time)', ttk.Entry(pf, textvariable=var['tools_root']),
-         'only once per person: the folder with VERSIONS.txt', pick_dir('tools_root'))
-    line('Keep list (optional)', ttk.Entry(pf, textvariable=var['keep']), 'text file: only these tilt series',
+    line(cd, 3, 'Keep list (optional)', ttk.Entry(cd, textvariable=var['keep']), 'only these tilt series',
          pick_file('keep'))
-
-    btn = ttk.Frame(pf)
-    btn.grid(row=row[0], column=0, columnspan=4, sticky='w', pady=(12, 4))
-    row[0] += 1
-    out = tk.Text(pf, height=10, wrap='word', font=(MONO, 10))
-    out.grid(row=row[0], column=0, columnspan=4, sticky='nsew')
-    pf.rowconfigure(row[0], weight=1)
-    proj_refresh, _ = progress_panel(pf, row[0] + 1, 4, height=4)   # the project's progress, at the bottom
-    row[0] += 1
+    _, co = card(pbody, 'Optics')
+    for i, (label, key, hint) in enumerate((
+            ('Pixel size (A/px)', 'apix', 'movie frames; Krios K3 super-res 0.925'),
+            ('Dose per tilt (e/A^2)', 'dose', 'per TILT; empty = estimated'),
+            ('Tilt axis (deg)', 'tilt_axis', '%s = Krios K3' % cfgmod.DEFAULT_TILT_AXIS),
+            ('Thickness (A)', 'thickness', '3000 = 300 nm; 4000 thick lamella'))):
+        r, c0 = i // 2, (i % 2) * 3
+        ttk.Label(co, text=label).grid(row=r, column=c0, sticky='w', pady=2, padx=(0 if c0 == 0 else 24, 10))
+        ttk.Entry(co, textvariable=var[key], width=10).grid(row=r, column=c0 + 1, sticky='w', pady=2)
+        ttk.Label(co, text=hint, style='Hint.TLabel').grid(row=r, column=c0 + 2, sticky='w', padx=(8, 0))
+    _, cp = card(pbody, 'Processing')
+    cp.columnconfigure(3, weight=1)
+    ttk.Label(cp, text='Computer').grid(row=0, column=0, sticky='w', pady=2, padx=(0, 10))
+    ttk.Combobox(cp, textvariable=var['site'], values=('', 'workstation', 'hpc'), width=16,
+                 state='readonly').grid(row=0, column=1, sticky='w')
+    ttk.Label(cp, text='empty = the one easiermode setup remembered', style='Hint.TLabel').grid(
+        row=0, column=2, columnspan=2, sticky='w', padx=(10, 0))
+    ttk.Label(cp, text='MissAlignment').grid(row=1, column=0, sticky='w', pady=2)
+    ttk.Combobox(cp, textvariable=var['missalignment'], values=MISSALIGN, width=16, state='readonly').grid(
+        row=1, column=1, sticky='w')
+    ttk.Label(cp, text='pretrained: better alignment, about +2 h GPU', style='Hint.TLabel').grid(
+        row=1, column=2, columnspan=2, sticky='w', padx=(10, 0))
+    ttk.Label(cp, text='Denoise').grid(row=2, column=0, sticky='w', pady=2)
+    ttk.Combobox(cp, textvariable=var['denoise'], values=DENOISE, width=16, state='readonly').grid(
+        row=2, column=1, sticky='w')
+    dn_hint = ttk.Label(cp, text=DENOISE_HELP['off'], style='Hint.TLabel')
+    dn_hint.grid(row=2, column=2, columnspan=2, sticky='w', padx=(10, 0))
+    var['denoise'].trace_add('write', lambda *a: dn_hint.config(text=DENOISE_HELP.get(var['denoise'].get(), '')))
+    ttk.Label(cp, text='Segmentation').grid(row=3, column=0, sticky='nw', pady=(6, 2))
+    ttk.Checkbutton(cp, text='Segment these features (as many as you like):', variable=var['segment']).grid(
+        row=3, column=1, columnspan=3, sticky='w', pady=(6, 2))
+    feature_picker(cp, var['features']).grid(row=4, column=1, columnspan=3, sticky='w')
+    bh, cc = card(pbody, 'Commands', expand=True)
+    btn = ttk.Frame(bh)
+    btn.pack(side='right')
+    out = dark_text(cc, 6)
+    proj_refresh, _ = progress_panel(pbody)              # the project's progress, at the bottom
 
     def show_commands():
         v = values()
@@ -539,51 +564,51 @@ def main(work=None):
     ttk.Button(btn, text='Load the settings of the working folder', command=load_existing).pack(side='left')
 
     # ---------------- Post tab ----------------
-    qf = ttk.Frame(nb, padding=8)
-    nb.add(qf, text='Post: denoise / segment')
-    qf.columnconfigure(1, weight=1)
-    ttk.Label(qf, text='On the tomograms of a finished project. "Dry-run" shows the plan and changes nothing; '
-                       '"Run" starts it here after a dry-run of the same settings.',
-              foreground='gray30').grid(row=0, column=0, columnspan=4, sticky='w', pady=(0, 6))
-    ttk.Label(qf, text='Working folder').grid(row=1, column=0, sticky='w')
-    ttk.Entry(qf, textvariable=var['work']).grid(row=1, column=1, columnspan=2, sticky='we')
-    ttk.Button(qf, text='Browse...', command=pick_dir('work')).grid(row=1, column=3, padx=4)
-    ttk.Label(qf, text='Denoise method').grid(row=2, column=0, sticky='w', pady=2)
-    mrow = ttk.Frame(qf)
-    mrow.grid(row=2, column=1, columnspan=3, sticky='w')
+    qbody = page('Post: denoise / segment')
+    _, cw = card(qbody, 'Finished project')
+    cw.columnconfigure(1, weight=1)
+    ttk.Label(cw, text='Working folder').grid(row=0, column=0, sticky='w', padx=(0, 10))
+    ttk.Entry(cw, textvariable=var['work']).grid(row=0, column=1, sticky='we')
+    ttk.Button(cw, text='Browse...', command=pick_dir('work')).grid(row=0, column=2, padx=(6, 0))
+    ttk.Label(cw, text='Works on its finished tomograms. "Dry-run" shows the plan and changes nothing; "Run" '
+                       'starts it here after a dry-run of the same settings.', style='Hint.TLabel').grid(
+        row=1, column=1, columnspan=2, sticky='w')
+    _, cn = card(qbody, 'Denoise')
+    mrow = ttk.Frame(cn)
+    mrow.pack(fill='x')
+    ttk.Label(mrow, text='Method').pack(side='left', padx=(0, 10))
     ttk.Combobox(mrow, textvariable=var['p_method'], values=METHODS, width=18, state='readonly').pack(side='left')
-    pdn_hint = ttk.Label(mrow, text=DENOISE_HELP[var['p_method'].get()], foreground='gray40')
-    pdn_hint.pack(side='left', padx=8)
+    pdn_hint = ttk.Label(mrow, text=DENOISE_HELP[var['p_method'].get()], style='Hint.TLabel')
+    pdn_hint.pack(side='left', padx=10)
     var['p_method'].trace_add('write', lambda *a: pdn_hint.config(text=DENOISE_HELP.get(var['p_method'].get(), '')))
-    ttk.Checkbutton(qf, text='Denoise now (output denoised_<method>/; tomograms already there are kept)',
-                    variable=var['p_denoise_on']).grid(row=3, column=1, columnspan=3, sticky='w')
-    ttk.Checkbutton(qf, text='Destripe the denoised tomograms (horizontal bands; CPU, about 1 min per tomogram; '
-                             '-> denoised_<method>_destriped/)', variable=var['p_destripe']).grid(
-        row=4, column=1, columnspan=3, sticky='w')
-    ttk.Checkbutton(qf, text='Segment', variable=var['p_segment']).grid(row=5, column=0, sticky='nw', pady=(6, 0))
-    srow = ttk.Frame(qf)
-    srow.grid(row=5, column=1, columnspan=3, sticky='w', pady=(6, 0))
-    ttk.Label(srow, text='on the').pack(side='left')
+    ttk.Checkbutton(cn, text='Denoise now (output denoised_<method>/; tomograms already there are kept)',
+                    variable=var['p_denoise_on']).pack(anchor='w', pady=(4, 0))
+    ttk.Checkbutton(cn, text='Destripe the denoised tomograms (horizontal bands; CPU, about 1 min per tomogram; '
+                             '-> denoised_<method>_destriped/)', variable=var['p_destripe']).pack(anchor='w')
+    _, cs = card(qbody, 'Segment')
+    srow = ttk.Frame(cs)
+    srow.pack(fill='x')
+    ttk.Checkbutton(srow, text='Segment', variable=var['p_segment']).pack(side='left')
+    ttk.Label(srow, text='   on the').pack(side='left')
     ttk.Radiobutton(srow, text='denoised (method above)', value='denoised', variable=var['p_seg_input']).pack(
         side='left', padx=4)
     ttk.Radiobutton(srow, text='raw tomograms', value='raw', variable=var['p_seg_input']).pack(side='left')
-    ttk.Label(srow, text='   -> segmented/', foreground='gray40').pack(side='left')
-    feature_picker(qf, var['p_features']).grid(row=6, column=1, columnspan=3, sticky='w')
-    which = ttk.Frame(qf)
-    which.grid(row=7, column=0, columnspan=4, sticky='w', pady=4)
+    ttk.Label(srow, text='   -> segmented/', style='Hint.TLabel').pack(side='left')
+    feature_picker(cs, var['p_features']).pack(anchor='w', pady=(4, 0))
+    qh, cr = card(qbody, 'Run', expand=True)
+    which = ttk.Frame(cr)
+    which.pack(fill='x', pady=(0, 4))
     ttk.Label(which, text='Tilt series:  ').pack(side='left')
     ttk.Radiobutton(which, text='all', value='all', variable=var['p_which']).pack(side='left')
     ttk.Radiobutton(which, text='best', value='best', variable=var['p_which']).pack(side='left', padx=(12, 0))
     ttk.Entry(which, textvariable=var['p_best'], width=4).pack(side='left')
-    ttk.Label(which, text=' (validation report)').pack(side='left')
+    ttk.Label(which, text=' (validation report)', style='Hint.TLabel').pack(side='left')
     ttk.Radiobutton(which, text='only:', value='list', variable=var['p_which']).pack(side='left', padx=(12, 0))
     ttk.Entry(which, textvariable=var['p_ts'], width=40).pack(side='left')
-    qb = ttk.Frame(qf)
-    qb.grid(row=8, column=0, columnspan=4, sticky='w', pady=(8, 4))
-    pout = tk.Text(qf, height=12, wrap='word', font=(MONO, 10))
-    pout.grid(row=9, column=0, columnspan=4, sticky='nsew')
-    qf.rowconfigure(9, weight=1)
-    post_refresh, post_follow = progress_panel(qf, 10, 4)       # progress at the bottom of the tab
+    qb = ttk.Frame(qh)
+    qb.pack(side='right')
+    pout = dark_text(cr, 6)
+    post_refresh, post_follow = progress_panel(qbody)    # progress at the bottom of the tab
     run = {'proc': None, 'dry': None}         # dry: (commands, work) of the last dry-run that ended well
 
     def pvals():
