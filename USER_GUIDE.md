@@ -243,7 +243,7 @@ HPC batch-job users still do 3f once. The sections below are the same steps one 
 The same with buttons, in a window (a desktop, or an Open OnDemand interactive desktop): `bash
 ~/easiermode/scripts/setup_gui.sh` ("Check", then "Install"; each step's progress at the bottom). It needs only
 conda. There you give the easiermode folder: a new folder gets easiermode cloned into it, your lab's easiermode
-folder is used as it is (terminal: `--folder <folder>`). Later it is also the Setup tab of `easiermode gui`.
+folder is used as it is (terminal: `--folder <folder>`). Later it is also the Tools tab of `easiermode gui`.
 
 On the HPC first log in: `ssh <user name>@<cluster login host>`.
 

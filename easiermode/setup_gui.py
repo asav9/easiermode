@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Van Andel Institute. Free software under the GNU GPL v3 or later: see LICENSE and NOTICE.md.
-"""The Setup tab of easiermode gui: install easiermode, its tools and connect them, with one button.
+"""The Tools tab of easiermode gui: which tools easiermode uses (folder, versions), and install / connect them.
 
 You give the easiermode folder: a new (empty) folder gets easiermode cloned from GitHub and its tools in
 <folder>/tools; an easiermode folder that exists (e.g. your lab's, with tools/ inside) is used as it is. It runs
@@ -21,8 +21,7 @@ import threading
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ENV = 'easiermode'
-STEPS = (('conda', 'conda', ''),
-         ('get', 'easiermode folder', 'cloned from GitHub if new; seconds'),
+STEPS = (('get', 'easiermode folder', 'cloned from GitHub if new; seconds'),
          ('env', 'easiermode and its conda environment', 'about 1 GB, 3 min'),
          ('tools', 'tools: WarpTools, easymode, AreTomo3, MissAlignment, cryoCARE, IceCream',
           'about 35 GB, 30-60 min'),
@@ -71,6 +70,32 @@ def settings_tools(home=None):
     return os.path.dirname(os.path.dirname(m.group(1).rstrip('/'))) if m else ''
 
 
+TOOL_NAMES = ('warp', 'easymode', 'AreTomo3', 'miss-alignment', 'cryoCARE', 'IceCream')
+
+
+def versions(tools):
+    """[(tool, version or None)] from <tools>/VERSIONS.txt (None: not in it)."""
+    try:
+        lines = open(os.path.join(tools, 'VERSIONS.txt')).read().splitlines()
+    except OSError:
+        return []
+    got = {}
+    for l in lines:
+        w = l.split()
+        if len(w) >= 2 and w[0] in TOOL_NAMES:
+            got[w[0]] = w[1]
+    return [(n, got.get(n)) for n in TOOL_NAMES]
+
+
+def versions_text(tools):
+    v = versions(tools)
+    if not v:
+        return 'no VERSIONS.txt in %s' % tools
+    have = ['%s %s' % (n, x) for n, x in v if x]
+    miss = [n for n, x in v if not x]
+    return ', '.join(have) + ('   (not installed: %s)' % ', '.join(miss) if miss else '')
+
+
 def is_easiermode(folder):
     return os.path.isfile(os.path.join(folder, 'environment.yml')) and \
         os.path.isfile(os.path.join(folder, 'scripts', 'easy_install.sh'))
@@ -101,7 +126,7 @@ def state(folder, environ=None, home=None):
             ('missing', 'no conda found: install Miniforge first (USER_GUIDE.md 3a), then open this again'),
             'get': get,
             'env': ('done', env) if env else ('pending', 'will be made from environment.yml'),
-            'tools': ('done', 'installed in %s' % tools) if os.path.isfile(os.path.join(tools, 'VERSIONS.txt'))
+            'tools': ('done', versions_text(tools)) if os.path.isfile(os.path.join(tools, 'VERSIONS.txt'))
             else ('pending', 'installed fresh into %s' % tools),
             'connect': ('done', 'your settings use %s' % linked) if linked and os.path.realpath(linked) ==
             os.path.realpath(tools) else ('pending', 'tells easymode where AreTomo3 is, then easiermode setup')}
@@ -150,13 +175,14 @@ def step_of(line, current):
 
 
 def build(root, nb, tk, ttk, messagebox, filedialog):
-    """Add the Setup tab to the notebook nb. Returns (stop, busy) for closing the window."""
+    """Add the Tools tab to the notebook nb. Returns (stop, busy) for closing the window."""
     page = tk.Frame(nb, bg='#f4f5f7')
-    nb.add(page, text='Setup (first time)')
+    nb.add(page, text='Tools')
     body = tk.Frame(page, bg='#f4f5f7')
     body.pack(fill='both', expand=True, padx=40, pady=10)
     import tkinter.font as tkfont
     fam = tkfont.nametofont('TkDefaultFont').actual('family')     # a tuple ('TkDefaultFont', 10) is no font
+    mono = tkfont.nametofont('TkFixedFont').actual('family')
     FONT = (fam, 10)
     BOLD = (fam, 10, 'bold')
     SMALL = (fam, 9)
@@ -171,21 +197,30 @@ def build(root, nb, tk, ttk, messagebox, filedialog):
         inner.pack(fill='both', expand=expand, padx=14, pady=(0, 12))
         return top, inner
 
-    # -- card 1: where and which folder --
-    _, c1 = card('Set up easiermode (first time only)')
-    tk.Label(c1, text='easiermode and its tools are installed into the folder below. A new folder takes 30-60 '
-                      'minutes, about 40 GB and needs internet; your lab\'s easiermode folder (with tools/ inside) '
-                      'takes about 3 minutes. Keep this window open until it says Done.',
+    # -- card 0: the tools in use now --
+    _, c0 = card('Tools in use now')
+    inuse = tk.StringVar(value='')
+    inuse_v = tk.StringVar(value='')
+    tk.Label(c0, textvariable=inuse, font=BOLD, bg='white', anchor='w').pack(fill='x')
+    tk.Label(c0, textvariable=inuse_v, font=SMALL, fg='#4a5160', bg='white', anchor='w', justify='left',
+             wraplength=900).pack(fill='x')
+
+    def show_inuse():
+        t = settings_tools()
+        inuse.set(t if t else 'none yet: install or connect them below')
+        inuse_v.set(versions_text(t) if t else '')
+
+    # -- card 1: install / connect --
+    _, c1 = card('Install or connect')
+    tk.Label(c1, text='Give the easiermode folder. A new (empty) folder: easiermode and all tools are installed '
+                      'into it (30-60 minutes, about 40 GB, internet; no GPU needed). Your lab\'s easiermode folder '
+                      '(with tools/ inside): it is only connected (about 3 minutes). Run it again at any time: '
+                      'finished steps are skipped. Keep this window open until it says Done.',
              font=FONT, bg='white', justify='left', wraplength=860).grid(row=0, column=0, columnspan=3, sticky='w',
                                                                          pady=(0, 8))
     c1.columnconfigure(1, weight=1)
-    site_names = dict(SITES)
-    site = tk.StringVar(value=site_names[machine()[0]])
     folder = tk.StringVar(value=default_folder())
     no_ma = tk.BooleanVar(value=False)
-    tk.Label(c1, text='Where will you run it?', font=BOLD, bg='white').grid(row=1, column=0, sticky='w')
-    ttk.Combobox(c1, textvariable=site, values=[n for _, n in SITES], state='readonly', width=18).grid(
-        row=1, column=1, sticky='w', pady=2)
     tk.Label(c1, text='easiermode folder', font=BOLD, bg='white').grid(row=2, column=0, sticky='w', padx=(0, 10))
     ttk.Entry(c1, textvariable=folder).grid(row=2, column=1, sticky='we', pady=2)
 
@@ -231,7 +266,7 @@ def build(root, nb, tk, ttk, messagebox, filedialog):
 
     # -- card 3: log --
     _, c3 = card('Install log', expand=True)
-    out = tk.Text(c3, height=8, wrap='word', font=('TkFixedFont', 9), bg='#1e1f24', fg='#e6e6e6',
+    out = tk.Text(c3, height=8, wrap='word', font=(mono, 9), bg='#1e1f24', fg='#e6e6e6',
                   insertbackground='#e6e6e6', relief='flat', padx=8, pady=6)
     out.pack(fill='both', expand=True)
     run = {'proc': None, 'checked': None, 'state': {}}
@@ -255,26 +290,25 @@ def build(root, nb, tk, ttk, messagebox, filedialog):
         s = state(folder.get().strip())
         for key, _, _ in STEPS:
             mark(key, *s[key])
+        if s['conda'][0] != 'done':             # this window runs on conda's Python, so this is rare
+            note.set(s['conda'][1])
         f = os.path.abspath(os.path.expanduser(folder.get().strip() or REPO))
         hint.set('tools: %s  (about 35 GB; on the HPC: storage the compute nodes can see). A new folder: '
                  'easiermode is cloned into it.' % os.path.join(f, 'tools'))
         return s
 
-    def site_key():
-        return {n: k for k, n in SITES}[site.get()]
-
     def settings():
-        return (folder.get().strip(), bool(no_ma.get()), site.get())
+        return (folder.get().strip(), bool(no_ma.get()))
 
     def start(apply):
         s = show_state()
         out.delete('1.0', 'end')
-        bad = [s[k][1] for k in ('conda', 'get') if s[k][0] in ('missing', 'problem')]
+        bad = [s[k][1] for k in ('conda', 'get') if s[k][0] in ('missing', 'problem')]   # conda: shown only if missing
         if bad:
             say('\n'.join(bad) + '\n')
             status.set('Fix this first: ' + bad[0])
             return
-        argv = command(folder.get().strip(), no_ma.get(), apply, find_conda(), site_key())
+        argv = command(folder.get().strip(), no_ma.get(), apply, find_conda())   # workstation/hpc: found by itself
         say('$ %s\n' % ' '.join(argv))
         set_busy(True)
         status.set('Installing ... (keep this window open)' if apply else 'Checking ...')
@@ -310,6 +344,7 @@ def build(root, nb, tk, ttk, messagebox, filedialog):
         if apply:
             if code == 0:
                 show_state()
+                show_inuse()
                 status.set('Done. Next: "Open the full easiermode window", or in a terminal: conda activate '
                            'easiermode, then easiermode gui')
             else:
@@ -373,9 +408,11 @@ def build(root, nb, tk, ttk, messagebox, filedialog):
 
     def describe(*a):
         st = show_state()
-        n = machine()[2]
-        note.set(n if st['tools'][0] != 'done' else '')
+        if st['conda'][0] == 'done':
+            n = machine()[2]
+            note.set(n if st['tools'][0] != 'done' else '')
     folder.trace_add('write', describe)
+    show_inuse()
     show_state()
     set_busy(False)
     root.after(200, describe)
@@ -388,7 +425,7 @@ def build(root, nb, tk, ttk, messagebox, filedialog):
 
 
 def main():
-    """The Setup tab alone, in its own window (before easiermode is installed)."""
+    """The Tools tab alone, in its own window (also before easiermode is installed)."""
     try:
         import tkinter as tk
         from tkinter import filedialog, messagebox, ttk
@@ -401,7 +438,7 @@ def main():
               'desktop), or use the terminal: bash %s/scripts/easy_install.sh' % REPO)
         return 1
     root = tk.Tk()
-    root.title('easiermode setup')
+    root.title('easiermode tools')
     root.geometry('1100x900')
     nb = ttk.Notebook(root)
     nb.pack(fill='both', expand=True, padx=6, pady=6)

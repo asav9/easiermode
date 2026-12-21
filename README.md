@@ -287,7 +287,7 @@ Two commands are all most people need:
 |---|---|
 | `run` | everything from the raw data: settings, links, gain, reconstruction, validation, then denoise/segment if asked; run it again after a change and it redoes only what the change needs |
 | `post` | on tomograms that exist: validate, denoise (`--method` iso, ddw, n2n or cryocare), segment |
-| `gui` | a window: fill in the folders, optics, denoise and segmentation, and it writes the `run`/`post` commands to copy; tabs in order: Setup (installs the tools and connects them; also alone before anything is installed: `bash scripts/setup_gui.sh`), Project (writes the commands), Post (dry-runs and then runs denoise / segment / destripe on a finished project, after you confirm); each tab shows its progress in percent at the bottom ( needs a desktop, e.g. an Open OnDemand interactive desktop on an HPC; `--work <folder>` opens a project) |
+| `gui` | a window: fill in the folders, optics, denoise and segmentation, and it writes the `run`/`post` commands to copy; tabs in order: Tools (the tools in use; installs and connects them; also alone before anything is installed: `bash scripts/setup_gui.sh`), Project (writes the commands), Post (dry-runs and then runs denoise / segment / destripe on a finished project, after you confirm); each tab shows its progress in percent at the bottom ( needs a desktop, e.g. an Open OnDemand interactive desktop on an HPC; `--work <folder>` opens a project) |
 | `destripe` | remove horizontal bands (slow brightness changes along Y, the same in every Z) from denoised or raw tomograms into `<folder>_destriped/` (CPU) |
 
 The other commands are the parts of `run`; you need them only to do one part by hand.

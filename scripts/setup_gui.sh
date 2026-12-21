@@ -7,7 +7,10 @@
 # Copyright (C) 2026 Van Andel Institute. Free software under the GNU GPL v3 or later: see LICENSE and NOTICE.md.
 REPO="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
 PY=
-for base in "$(dirname "$(dirname "${CONDA_EXE:-/none/x/y}")")" "$(command -v conda >/dev/null 2>&1 && conda info --base 2>/dev/null)" \
+# the easiermode env first (its Tk has smooth fonts), then the conda base Python
+for base in "$(dirname "$(dirname "${CONDA_EXE:-/none/x/y}")")/envs/easiermode" "$HOME/miniforge3/envs/easiermode" \
+            "$HOME/miniconda3/envs/easiermode" "$HOME/.conda/envs/easiermode" \
+            "$(dirname "$(dirname "${CONDA_EXE:-/none/x/y}")")" "$(command -v conda >/dev/null 2>&1 && conda info --base 2>/dev/null)" \
             "$HOME/miniforge3" "$HOME/miniconda3" "$HOME/anaconda3" "$HOME/mambaforge"; do
   if [ -n "$base" ] && [ -x "$base/bin/python" ] && "$base/bin/python" -c 'import tkinter' 2>/dev/null; then
     PY="$base/bin/python"; break

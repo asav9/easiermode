@@ -8,6 +8,7 @@ channels:
   - conda-forge
 dependencies:
   - python=3.11
+  - tk=*=xft*             # Tk with smooth (anti-aliased) fonts for easiermode gui; the default build has none
   - pyyaml>=6
   - numpy
   - scipy

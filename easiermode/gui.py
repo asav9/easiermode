@@ -2,11 +2,11 @@
 # Copyright (C) 2026 Van Andel Institute. Free software under the GNU GPL v3 or later: see LICENSE and NOTICE.md.
 """easiermode gui: a small window that writes the easiermode commands for you and shows the progress of a project.
 
-Tabs, in order: Setup installs easiermode's tools and connects them (easiermode/setup_gui.py; it also opens alone,
+Tabs, in order: Tools shows the tools in use and installs / connects them (easiermode/setup_gui.py; it also opens alone,
 before anything is installed: scripts/setup_gui.sh). Project only builds the commands (to copy into a terminal).
 Post runs easiermode post (denoise, segment) and destripe on a finished project: a dry-run first, then, after you
 confirm, the same commands with --apply, as children of the window (closing it stops them; finished tomograms are
-kept). At the bottom of each tab: its progress in percent (Setup: the install steps; Project and Post: the
+kept). At the bottom of each tab: its progress in percent (Tools: the install steps; Project and Post: the
 project, from `easiermode status`, which only reads folder listings and logs). A plain desktop window (Tkinter,
 part of Python): on an HPC it opens in an interactive desktop session (e.g. Open OnDemand); no web server, no
 tunnel. On a cluster, run the commands in a terminal of that interactive GPU session.
@@ -302,6 +302,9 @@ def main(work=None):
         print('ERROR: cannot open a window (%s). Use a desktop session.' % e)
         return 1
     root.title('easiermode')
+    import tkinter.font as tkfont
+    FAM = tkfont.nametofont('TkDefaultFont').actual('family')   # ('TkDefaultFont', 10) would be no font at all
+    MONO = tkfont.nametofont('TkFixedFont').actual('family')
     root.geometry('980x760')
     nb = ttk.Notebook(root)
     nb.pack(fill='both', expand=True, padx=6, pady=6)
@@ -352,11 +355,11 @@ def main(work=None):
         Returns (refresh, follow): follow(True) refreshes every AUTO_REFRESH_S while a run goes on."""
         head = ttk.Frame(parent)
         head.grid(row=row, column=0, columnspan=cols, sticky='we', pady=(6, 0))
-        ttk.Label(head, text='Progress', font=('TkDefaultFont', 10, 'bold')).pack(side='left')
+        ttk.Label(head, text='Progress', font=(FAM, 10, 'bold')).pack(side='left')
         bar = ttk.Progressbar(head, maximum=100, length=300)
         bar.pack(side='left', padx=8)
         pct = tk.StringVar(value='-- %')
-        ttk.Label(head, textvariable=pct, font=('TkDefaultFont', 11, 'bold')).pack(side='left')
+        ttk.Label(head, textvariable=pct, font=(FAM, 11, 'bold')).pack(side='left')
         note = tk.StringVar(value='')
         ttk.Label(head, textvariable=note, foreground='gray40').pack(side='left', padx=8)
         auto = tk.BooleanVar(value=False)
@@ -407,7 +410,7 @@ def main(work=None):
             refresh()
         return refresh, follow
 
-    # ---------------- Setup tab (first) ----------------
+    # ---------------- Tools tab (first) ----------------
     from . import setup_gui
     setup_stop, setup_busy = setup_gui.build(root, nb, tk, ttk, messagebox, filedialog)
 
@@ -443,12 +446,12 @@ def main(work=None):
                 var[key].set(p)
         return f
 
-    ttk.Label(pf, text='Folders (full paths)', font=('TkDefaultFont', 10, 'bold')).grid(row=row[0], column=0,
+    ttk.Label(pf, text='Folders (full paths)', font=(FAM, 10, 'bold')).grid(row=row[0], column=0,
                                                                                     sticky='w', pady=(0, 4))
     row[0] += 1
     line('Raw data folder', ttk.Entry(pf, textvariable=var['src']), 'movies + .mdoc (read only)', pick_dir('src'))
     line('Working folder', ttk.Entry(pf, textvariable=var['work']), 'all results go here', pick_dir('work'))
-    ttk.Label(pf, text='Optics', font=('TkDefaultFont', 10, 'bold')).grid(row=row[0], column=0, sticky='w',
+    ttk.Label(pf, text='Optics', font=(FAM, 10, 'bold')).grid(row=row[0], column=0, sticky='w',
                                                                          pady=(10, 4))
     row[0] += 1
     line('Pixel size (A/px)', ttk.Entry(pf, textvariable=var['apix'], width=12),
@@ -461,7 +464,7 @@ def main(work=None):
          'tomogram thickness; 3000 = 300 nm, 4000 thick lamella')
     line('Gain reference', ttk.Entry(pf, textvariable=var['gain']), 'empty = found automatically; none = no gain',
          pick_file('gain'))
-    ttk.Label(pf, text='Processing', font=('TkDefaultFont', 10, 'bold')).grid(row=row[0], column=0, sticky='w',
+    ttk.Label(pf, text='Processing', font=(FAM, 10, 'bold')).grid(row=row[0], column=0, sticky='w',
                                                                              pady=(10, 4))
     row[0] += 1
     line('Computer', ttk.Combobox(pf, textvariable=var['site'], values=('', 'workstation', 'hpc'), width=14,
@@ -485,7 +488,7 @@ def main(work=None):
     btn = ttk.Frame(pf)
     btn.grid(row=row[0], column=0, columnspan=4, sticky='w', pady=(12, 4))
     row[0] += 1
-    out = tk.Text(pf, height=10, wrap='word', font=('TkFixedFont', 10))
+    out = tk.Text(pf, height=10, wrap='word', font=(MONO, 10))
     out.grid(row=row[0], column=0, columnspan=4, sticky='nsew')
     pf.rowconfigure(row[0], weight=1)
     proj_refresh, _ = progress_panel(pf, row[0] + 1, 4, height=4)   # the project's progress, at the bottom
@@ -577,7 +580,7 @@ def main(work=None):
     ttk.Entry(which, textvariable=var['p_ts'], width=40).pack(side='left')
     qb = ttk.Frame(qf)
     qb.grid(row=8, column=0, columnspan=4, sticky='w', pady=(8, 4))
-    pout = tk.Text(qf, height=12, wrap='word', font=('TkFixedFont', 10))
+    pout = tk.Text(qf, height=12, wrap='word', font=(MONO, 10))
     pout.grid(row=9, column=0, columnspan=4, sticky='nsew')
     qf.rowconfigure(9, weight=1)
     post_refresh, post_follow = progress_panel(qf, 10, 4)       # progress at the bottom of the tab
@@ -733,6 +736,6 @@ def main(work=None):
             post_refresh()
     nb.bind('<<NotebookTabChanged>>', tab_changed)
     if work or os.path.isfile(os.path.expanduser('~/.easiermode/settings.yaml')):
-        nb.select(1)                # set up already: start at Project (Setup stays the first tab)
+        nb.select(1)                # set up already: start at Project (Tools stays the first tab)
     root.mainloop()
     return 0
