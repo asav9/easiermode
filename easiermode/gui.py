@@ -453,7 +453,7 @@ def main(work=None):
     setup_stop, setup_busy = setup_gui.build(root, nb, tk, ttk, messagebox, filedialog)
 
     # ---------------- Project tab ----------------
-    pbody = page('Project: make the commands')
+    pbody = page('Project: make and run')
 
     def line(parent, r, label, widget, hint='', browse=None):
         ttk.Label(parent, text=label).grid(row=r, column=0, sticky='w', pady=2, padx=(0, 10))
@@ -525,8 +525,15 @@ def main(work=None):
     bh, cc = card(pbody, 'Commands', expand=True)
     btn = ttk.Frame(bh)
     btn.pack(side='right')
+    rrow = ttk.Frame(cc)
+    rrow.pack(fill='x', pady=(0, 4))
+    ttk.Label(rrow, text='Run it here:', style='Bold.TLabel').pack(side='left')
+    ttk.Label(rrow, text='Dry-run = the plan, changes nothing. Run asks first. On an HPC login node it writes the '
+                         'Slurm job for the reconstruction.', style='Hint.TLabel').pack(side='right')
+    rb = ttk.Frame(rrow)
+    rb.pack(side='left', padx=8)
     out = dark_text(cc, 5)
-    proj_refresh, _ = progress_panel(pbody)              # the project's progress, at the bottom
+    proj_refresh, proj_follow = progress_panel(pbody, height=6)    # the project progress, at the bottom
 
     def show_commands():
         v = values()
@@ -571,6 +578,105 @@ def main(work=None):
     ttk.Button(btn, text='Make the commands', command=show_commands).pack(side='left')
     ttk.Button(btn, text='Copy', command=copy_all).pack(side='left', padx=6)
     ttk.Button(btn, text='Load the settings of the working folder', command=load_existing).pack(side='left')
+
+    # run easiermode run from the Project tab (as the Post tab does for post)
+    prun = {'proc': None, 'dry': None}       # dry: (command, text) of the last dry-run that ended well
+
+    def psay(text):
+        out.insert('end', text)
+        out.see('end')
+
+    def run_cmd():
+        v = values()
+        bad = check(v)
+        if bad:
+            out.delete('1.0', 'end')
+            psay('Please fix:\n' + '\n'.join('  - ' + b for b in bad) + '\n')
+            return None
+        return commands(v)['run']
+
+    def pstart(cmd, apply):
+        out.delete('1.0', 'end')
+        argv = [sys.executable, '-m', 'easiermode.cli'] + shlex.split(cmd)[1:] + (['--apply'] if apply else [])
+
+        def job():
+            psay_ = lambda t: root.after(0, psay, t)
+            psay_('$ %s%s\n' % (cmd, ' --apply' if apply else ''))
+            text, code = '', 1
+            try:            # --work is absolute; start in the home folder (the working folder may not exist yet)
+                pr = subprocess.Popen(argv, cwd=os.path.expanduser('~'), stdin=subprocess.DEVNULL,
+                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+            except OSError as e:
+                psay_('ERROR: %s\n' % e)
+            else:
+                prun['proc'] = pr
+                for line in pr.stdout:
+                    text += line
+                    psay_(line)
+                code = pr.wait()
+                prun['proc'] = None
+            root.after(0, pdone, cmd, apply, text, code)
+        pbusy(True)
+        if apply:
+            proj_follow(True)
+        threading.Thread(target=job, daemon=True).start()
+
+    def pdone(cmd, apply, text, code):
+        pbusy(False)
+        proj_follow(False)
+        if apply:
+            psay('\n== finished with exit code %d ==\n' % code)
+            prun['dry'] = None
+        elif code == 0 and dry_run_ok(text):
+            prun['dry'] = (cmd, text)
+            psay('\n== dry-run done: the plan is above. "Run" starts it. ==\n')
+        else:
+            prun['dry'] = None
+            psay('\n== the dry-run found a problem (see above); fix it before running ==\n')
+        prun_btn.config(state='normal' if prun['dry'] else 'disabled')
+
+    def pdry():
+        c = run_cmd()
+        if c:
+            pstart(c, False)
+
+    def pgo():
+        c = run_cmd()
+        if not c or not prun['dry'] or prun['dry'][0] != c:
+            psay('\nThe settings changed since the last dry-run: press "Dry-run" first.\n')
+            prun_btn.config(state='disabled')
+            return
+        plan = [l.strip() for l in prun['dry'][1].splitlines() if l.startswith(('Plan with', 'Reconstruction this'))]
+        v = values()
+        cost = ('Cost on a workstation: about 4 min of GPU per tilt series for the reconstruction%s%s. On an HPC '
+                'login node only the light steps run here; the reconstruction becomes a Slurm job for you to '
+                'submit.' % (
+                    {'pretrained': ', + about 2 h for MissAlignment (pretrained)',
+                     'train': ', + DAYS of GPU for MissAlignment training'}.get(v['missalignment'], ''),
+                    ', + about 3 min per tomogram for denoising' if v['denoise'] != 'off' else ''))
+        if not messagebox.askokcancel('Start?', 'This starts:\n\n%s --apply\n\n%s\n\n%s\n\nIt runs while this window '
+                                      'is open; closing the window stops it (finished steps are kept; the same Run '
+                                      'continues).' % (c, '\n'.join(plan), cost)):
+            return
+        pstart(c, True)
+
+    def pstop():
+        pr = prun['proc']
+        if pr and pr.poll() is None and messagebox.askokcancel('Stop?', 'Stop the run? Finished steps are kept; '
+                                                               'the same Run continues later.'):
+            pr.terminate()          # SIGTERM: easiermode stops its child programs and marks the run STOP
+
+    def pbusy(b):
+        pdry_btn.config(state='disabled' if b else 'normal')
+        prun_btn.config(state='disabled')
+        pstop_btn.config(state='normal' if b else 'disabled')
+
+    pdry_btn = ttk.Button(rb, text='Dry-run', command=pdry)
+    pdry_btn.pack(side='left')
+    prun_btn = ttk.Button(rb, text='Run', command=pgo, state='disabled')
+    prun_btn.pack(side='left', padx=6)
+    pstop_btn = ttk.Button(rb, text='Stop', command=pstop, state='disabled')
+    pstop_btn.pack(side='left')
 
     # ---------------- Post tab ----------------
     qbody = page('Post: denoise / segment')
@@ -747,12 +853,12 @@ def main(work=None):
             var['p_method'].set(c['denoise'])
 
     def on_close():
-        pr = run['proc']
-        if (pr and pr.poll() is None) or setup_busy():
+        prs = [x for x in (run['proc'], prun['proc']) if x and x.poll() is None]
+        if prs or setup_busy():
             if not messagebox.askokcancel('Quit?', 'A command is still running. Quit and stop it?'):
                 return
-            if pr and pr.poll() is None:
-                pr.terminate()
+            for x in prs:
+                x.terminate()
             setup_stop()
         root.destroy()
     root.protocol('WM_DELETE_WINDOW', on_close)

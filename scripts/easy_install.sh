@@ -169,5 +169,5 @@ cat <<EOF
 == Done. easiermode is installed and connected to its tools.
    In every new terminal first:   conda activate $ENV
    Then the easiest start:        easiermode gui
-   (a window for the folders and options; it writes the commands for you. Or see USER_GUIDE.md section 4.)
+   (a window for the folders and options; it writes the commands for you, or runs them after you confirm. Or see USER_GUIDE.md section 4.)
 EOF
