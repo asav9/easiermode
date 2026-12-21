@@ -192,6 +192,50 @@ def xz(path, size=700, depth=5):
         return _image(m.data[:, a:b, :].astype('float32').mean(axis=1), size)
 
 
+def _levels(d):
+    """Contrast (2 and 98 % of the central 9 slices) of a tomogram array (z, y, x)."""
+    import numpy as np
+    nz = d.shape[0]
+    c = d[max(0, nz // 2 - 4):nz // 2 + 5].astype('float32')
+    lo, hi = np.percentile(c[:, ::4, ::4], (2, 98))
+    return float(lo), float(hi) if hi > lo else float(lo) + 1
+
+
+def levels(path):
+    """(lo, hi) contrast of a tomogram, the same one stack() uses."""
+    import mrcfile
+    with mrcfile.mmap(path, permissive=True, mode='r') as m:
+        return _levels(m.data)
+
+
+def zoom_image(path, z, size, zoom, u, v, lv, depth=5):
+    """PIL picture of slice z at full resolution, zoomed in: the part of width/height 1/zoom around (u, v)
+    (0-1, from the left and from the top of the picture as shown, y up as xy()), drawn as big as xy(path, size).
+    lv: (lo, hi) from levels(). Returns (picture, u, v) with u, v moved inside the tomogram if needed."""
+    import numpy as np
+    import mrcfile
+    from PIL import Image
+    with mrcfile.mmap(path, permissive=True, mode='r') as m:
+        d = m.data
+        nz, ny, nx = d.shape
+        k = float(size) / max(ny, nx)
+        W, H = max(1, int(nx * k)), max(1, int(ny * k))
+        zoom = max(1.0, float(zoom))
+        u = min(max(u, 0.5 / zoom), 1 - 0.5 / zoom)
+        v = min(max(v, 0.5 / zoom), 1 - 0.5 / zoom)
+        cw, ch = max(2, int(round(nx / zoom))), max(2, int(round(ny / zoom)))
+        x0 = min(max(0, int(round(u * nx - cw / 2.0))), nx - cw)
+        r0 = min(max(0, int(round(v * ny - ch / 2.0))), ny - ch)       # rows from the top as shown
+        y0 = ny - r0 - ch                                              # the same rows in the array (y up)
+        z = max(0, min(nz - 1, int(z)))
+        a, b = max(0, z - depth // 2), min(nz, z + depth // 2 + 1)
+        sl = d[a:b, y0:y0 + ch, x0:x0 + cw].astype('float32').mean(axis=0)
+    lo, hi = lv
+    g = (np.clip((sl - lo) / (hi - lo), 0, 1) * 255).astype(np.uint8)[::-1]
+    im = Image.fromarray(g).resize((W, H), Image.BILINEAR)
+    return im, u, v
+
+
 def stack(path, size, chunk=32):
     """The whole tomogram as uint8 (z, y, x), binned so its longest side is about `size`, y flipped (as xy()), one
     contrast for all slices (2-98 % of the central slices). For smooth scrolling: about 80 MB for 400 x 1066 x 758
@@ -202,10 +246,7 @@ def stack(path, size, chunk=32):
         d = m.data
         nz, ny, nx = d.shape
         b = max(1, -(-max(ny, nx) // max(1, int(size))))     # ceil: never more pixels than needed
-        c = d[max(0, nz // 2 - 4):nz // 2 + 5].astype('float32')
-        lo, hi = np.percentile(c[:, ::4, ::4], (2, 98))
-        if hi <= lo:
-            hi = lo + 1
+        lo, hi = _levels(d)
         h, w = ny // b, nx // b
         out = np.empty((nz, h, w), np.uint8)
         for z0 in range(0, nz, chunk):

@@ -146,3 +146,15 @@ def test_gif(tmp_path):
     g = Image.open(out)
     assert g.n_frames == 4 and not os.path.exists(out + '.part')
     assert tv.gif_mb([(12, 40, 30)], 40, 10) > 0
+
+
+def test_zoom_image(tmp_path):
+    w = _project(tmp_path)
+    p = tv.tomograms(w, tv.RECON)[0][1]                        # 12 x 40 x 30
+    lv = tv.levels(p)
+    assert lv[1] > lv[0]
+    im, u, v = tv.zoom_image(p, 6, 40, 4, 0.0, 1.0, lv)        # asked at a corner: moved inside
+    assert im.size == tv.xy(p, 6, size=40).size == (30, 40)
+    assert (u, v) == (0.125, 0.875)
+    im1, _, _ = tv.zoom_image(p, 6, 40, 1, 0.5, 0.5, lv)       # zoom 1 = the whole slice
+    assert im1.size == (30, 40)

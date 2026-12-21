@@ -4,9 +4,8 @@
 
 A grid of central slices of one project's tomograms (reconstruction or a denoised_*/ version) with the validation
 numbers, a keep/exclude box per tilt series (saved at once in <work>/tomogram_choice.txt), a large view (XY with a
-Z slider, XZ, open in 3dmod; "Compare with" shows a second version side by side at the same Z; "Save GIF..."
-writes a GIF through Z to <work>/gifs/), a line "also:"
-per tomogram naming its other versions, and a card to move excluded files or a whole denoised version to
+Z slider, mouse-wheel zoom, XZ, open in 3dmod; "Compare with" shows a second version side by side at the same Z;
+"Save GIF..." writes a GIF through Z to <work>/gifs/), a line "also:" per tomogram naming its other versions, and a card to move excluded files or a whole denoised version to
 <work>/_excluded/ (after showing what and how many GB; "Put everything back" undoes it). Nothing is ever deleted here.
 """
 
@@ -387,6 +386,7 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
             xy_labs[-1].pack()
             xy_size = 620
         zvar = tk.IntVar(value=nz // 2 if z0 is None else max(0, min(nz - 1, z0)))
+        ztext = tk.StringVar(value='')
         ztxt = tk.StringVar(value='')
         zrow = tk.Frame(left, bg='white')
         zrow.pack(fill='x')
@@ -395,12 +395,14 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
         scale.set(zvar.get())
         scale.pack(side='left', fill='x', expand=True, padx=6)
         tk.Label(zrow, textvariable=ztxt, width=12, bg='white').pack(side='left')
+        tk.Label(zrow, textvariable=ztext, width=10, fg='#2f55d4', bg='white').pack(side='left')
         if not cmp_lab:
             tk.Label(right, text='XZ (through the middle of Y; Z up)', font=SMALL, fg=GRAY, bg='white').pack(
                 anchor='w')
             xz_labs.append(tk.Label(right, bg='black'))
             xz_labs[-1].pack(anchor='w')
-        refs = {'job': None, 'vols': {}}
+        refs = {'job': None, 'vols': {}, 'lv': {}}
+        view = {'zoom': 1.0, 'u': 0.5, 'v': 0.5}           # zoom and centre (0-1), the same for both pictures
 
         def draw():
             refs['job'] = None
@@ -408,11 +410,58 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
             zvar.set(z)
             ztxt.set('%d / %d' % (z + 1, nz))
             for i, (lab, p, n) in enumerate(panels):
-                vol = refs['vols'].get(i)
-                im = tv.stack_image(vol, tv.z_in(z, nz, n), xy_size) if vol is not None else \
-                    tv.xy(p, tv.z_in(z, nz, n), size=xy_size)
+                zi = tv.z_in(z, nz, n)
+                if view['zoom'] > 1:                     # zoomed: the full-resolution slice, only the part shown
+                    if i not in refs['lv']:
+                        refs['lv'][i] = tv.levels(p)
+                    im, view['u'], view['v'] = tv.zoom_image(p, zi, xy_size, view['zoom'], view['u'], view['v'],
+                                                             refs['lv'][i])
+                else:
+                    vol = refs['vols'].get(i)
+                    im = tv.stack_image(vol, zi, xy_size) if vol is not None else tv.xy(p, zi, size=xy_size)
                 refs['xy%d' % i] = gray_photo(im)
                 xy_labs[i].config(image=refs['xy%d' % i])
+            ztext.set('zoom %.1fx' % view['zoom'] if view['zoom'] > 1 else '')
+
+        def zoom_at(e, factor):
+            w, h = e.widget.winfo_width(), e.widget.winfo_height()
+            fx = min(max(e.x / float(max(1, w)), 0), 1) - 0.5 if e else 0
+            fy = min(max(e.y / float(max(1, h)), 0), 1) - 0.5 if e else 0
+            z0 = view['zoom']
+            z1 = min(8.0, max(1.0, z0 * factor))
+            if z1 == z0:
+                return
+            pu, pv = view['u'] + fx / z0, view['v'] + fy / z0  # the point under the mouse stays under it
+            view.update(zoom=z1, u=pu - fx / z1, v=pv - fy / z1)
+            draw()
+
+        def wheel_zoom(e):
+            up = getattr(e, 'num', 0) == 4 or getattr(e, 'delta', 0) > 0
+            zoom_at(e, 1.25 if up else 1 / 1.25)
+
+        def press(e):
+            refs['drag'] = (e.x, e.y, view['u'], view['v'])
+
+        def move(e):
+            if view['zoom'] <= 1 or 'drag' not in refs:
+                return
+            x0, y0, u0, v0 = refs['drag']
+            w, h = e.widget.winfo_width(), e.widget.winfo_height()
+            view.update(u=u0 - (e.x - x0) / float(max(1, w)) / view['zoom'],
+                        v=v0 - (e.y - y0) / float(max(1, h)) / view['zoom'])
+            if not refs['job']:
+                refs['job'] = top.after_idle(draw)
+
+        def reset_zoom(*a):
+            view.update(zoom=1.0, u=0.5, v=0.5)
+            draw()
+        for lab_ in xy_labs:
+            lab_.config(cursor='fleur')
+            for ev in ('<Button-4>', '<Button-5>', '<MouseWheel>'):
+                lab_.bind(ev, wheel_zoom)
+            lab_.bind('<ButtonPress-1>', press)
+            lab_.bind('<B1-Motion>', move)
+            lab_.bind('<Double-Button-1>', reset_zoom)
 
         def later():
             if len(refs['vols']) == len(panels):           # in memory: draw at once (under 10 ms)
@@ -446,9 +495,11 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
             size = refs['xy%d' % i].width() if cmp_lab else 520
             refs['xz%d' % i] = photo(tv.xz(p, size=size))
             xz_labs[i].config(image=refs['xz%d' % i])
-        tk.Label(right, text='Z slider: scroll through the XY slices%s. Keys: Left / Right = previous / next '
-                             'tomogram, Esc = close.' % (' (both pictures, same height)' if cmp_lab else ''),
-                 font=SMALL, fg=GRAY, bg='white', wraplength=1000 if cmp_lab else 500,
+        tk.Label(right, text='Z slider or Up / Down keys: scroll through the XY slices%s. Mouse wheel on the picture: '
+                             'zoom in / out (up to 8x, full resolution); drag: move; double-click: whole picture. '
+                             'Keys: Left / Right = previous / next tomogram, Esc = close.'
+                             % (' (both pictures, same height and zoom)' if cmp_lab else ''),
+                 font=SMALL, fg=GRAY, bg='white', wraplength=760 if cmp_lab else 500,
                  justify='left').pack(anchor='w', pady=(10, 0))
         bar = tk.Frame(right, bg='white')
         bar.pack(fill='x', pady=8)
@@ -471,6 +522,10 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
         ttk.Button(bar, text='Save GIF...', command=lambda: gif_dialog(top, ts, panels, nz, xy_size,
                                                                    zvar.get())).pack(side='left', padx=6)
         ttk.Button(bar, text='Close', command=top.destroy).pack(side='left', padx=6)
+        def zstep(d):
+            scale.set(min(nz - 1, max(0, int(float(scale.get())) + d)))
+        top.bind('<Up>', lambda e: zstep(1))
+        top.bind('<Down>', lambda e: zstep(-1))
         top.bind('<Left>', lambda e: go(-1))
         top.bind('<Right>', lambda e: go(1))
         top.bind('<Escape>', lambda e: top.destroy())
