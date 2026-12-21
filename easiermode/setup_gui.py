@@ -23,8 +23,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ENV = 'easiermode'
 STEPS = (('get', 'easiermode folder', 'cloned from GitHub if new; seconds'),
          ('env', 'easiermode and its conda environment', 'about 1 GB, 3 min'),
-         ('tools', 'tools: WarpTools, easymode, AreTomo3, MissAlignment, cryoCARE, IceCream',
-          'about 35 GB, 30-60 min'),
+         ('tools', 'the tools (all six, listed above)', 'about 35 GB, 30-60 min'),
          ('connect', 'write your easiermode settings', 'seconds'))
 MARKS = (('== get easiermode', 'get'), ('== 1/3', 'env'), ('== 2/3', 'tools'), ('== 3/3', 'connect'))
 SITES = (('workstation', 'Workstation'), ('hpc', 'HPC (Slurm)'))
@@ -94,6 +93,55 @@ def versions_text(tools):
     have = ['%s %s' % (n, x) for n, x in v if x]
     miss = [n for n, x in v if not x]
     return ', '.join(have) + ('   (not installed: %s)' % ', '.join(miss) if miss else '')
+
+
+TOOL_COST = {'warp': 'about 13 GB, 15 min', 'easymode': 'about 5 GB, 10 min', 'AreTomo3': 'about 0.3 GB, 2 min',
+             'miss-alignment': 'about 11 GB, 15 min', 'cryoCARE': 'about 5 GB, 10 min',
+             'IceCream': 'about 8 GB, 10 min'}
+
+
+def tested_versions(repo=None):
+    """{tool: version} that scripts/install_tools.sh installs (the versions tested with easiermode)."""
+    repo = repo or REPO
+    text = ''
+    for f in ('install_tools.sh', 'install_cryocare.sh', 'install_icecream.sh'):
+        try:
+            text += open(os.path.join(repo, 'scripts', f)).read() + '\n'
+        except OSError:
+            pass
+    pats = {'warp': r'^WARP_VER=(\S+?);', 'easymode': r'\bEM_VER=(\S+?);', 'AreTomo3': r'^AT_URL=\S*/v([\d.]+)/',
+            'miss-alignment': r'\bMA_VER=(\S+?);', 'cryoCARE': r'^CC_VER=(\S+?);',
+            'IceCream': r'envs/icecream\s+IceCream ([\d.]+)'}
+    got = {}
+    for n, p in pats.items():
+        m = re.search(p, text, re.M)
+        if m:
+            got[n] = m.group(1)
+    return got
+
+
+def tool_rows(tools, repo=None):
+    """[(tool, installed or None, tested or None, action)] for the tool install <tools>;
+    action: 'ok' (the tested version), 'update' (another version) or 'install' (missing)."""
+    want = tested_versions(repo)
+    rows = []
+    for n, have in versions(tools):
+        t = want.get(n)
+        rows.append((n, have, t, 'install' if not have else 'ok' if (not t or have == t) else 'update'))
+    return rows
+
+
+def can_write(tools):
+    """True if you may change this tool install (a lab's shared install is read-only for its users)."""
+    return bool(tools) and os.access(tools, os.W_OK) and os.access(os.path.join(tools, 'envs'), os.W_OK)
+
+
+def tool_command(tools, name, apply=False, conda_base=None):
+    """argv of scripts/install_tools.sh that installs or updates one tool in <tools>."""
+    a = ['bash', os.path.join(REPO, 'scripts', 'install_tools.sh'), '--root', tools, '--only', name]
+    if conda_base:
+        a += ['--conda', os.path.join(conda_base, 'etc', 'profile.d', 'conda.sh')]
+    return a + (['--apply'] if apply else [])
 
 
 def is_easiermode(folder):
@@ -198,7 +246,7 @@ def build(root, nb, tk, ttk, messagebox, filedialog):
     page = tk.Frame(nb, bg='#f4f5f7')
     nb.add(page, text='Tools')
     body = tk.Frame(page, bg='#f4f5f7')
-    body.pack(fill='both', expand=True, padx=40, pady=10)
+    body.pack(fill='both', expand=True, padx=40, pady=4)
     import tkinter.font as tkfont
     fam = tkfont.nametofont('TkDefaultFont').actual('family')     # a tuple ('TkDefaultFont', 10) is no font
     mono = tkfont.nametofont('TkFixedFont').actual('family')
@@ -208,12 +256,12 @@ def build(root, nb, tk, ttk, messagebox, filedialog):
 
     def card(title, expand=False):
         c = tk.Frame(body, bg='white', highlightthickness=1, highlightbackground='#d8dbe0')
-        c.pack(fill='both' if expand else 'x', expand=expand, pady=6)
+        c.pack(fill='both' if expand else 'x', expand=expand, pady=4)
         top = tk.Frame(c, bg='white')
-        top.pack(fill='x', padx=14, pady=(10, 4))
+        top.pack(fill='x', padx=14, pady=(8, 2))
         tk.Label(top, text=title.upper(), font=BOLD, fg='#4a5160', bg='white').pack(side='left')
         inner = tk.Frame(c, bg='white')
-        inner.pack(fill='both', expand=expand, padx=14, pady=(0, 12))
+        inner.pack(fill='both', expand=expand, padx=14, pady=(0, 8))
         return top, inner
 
     # -- card 0: the tools in use now --
@@ -221,20 +269,55 @@ def build(root, nb, tk, ttk, messagebox, filedialog):
     inuse = tk.StringVar(value='')
     inuse_v = tk.StringVar(value='')
     tk.Label(c0, textvariable=inuse, font=BOLD, bg='white', anchor='w').pack(fill='x')
-    tk.Label(c0, textvariable=inuse_v, font=SMALL, fg='#4a5160', bg='white', anchor='w', justify='left',
-             wraplength=900).pack(fill='x')
+    tbl = tk.Frame(c0, bg='white')
+    tbl.pack(fill='x', pady=(4, 0))
+    tk.Label(c0, textvariable=inuse_v, font=SMALL, fg='#6b7280', bg='white', anchor='w', justify='left',
+             wraplength=900).pack(fill='x', pady=(4, 0))
+    tool_btns = []
 
     def show_inuse():
         t = settings_tools()
-        inuse.set(t if t else 'none yet: install or connect them below')
-        inuse_v.set(versions_text(t) if t else '')
+        inuse.set(t if t else 'none yet: press "Install everything (automatic)" below')
+        for w in tbl.winfo_children():
+            w.destroy()
+        del tool_btns[:]
+        rows = tool_rows(t) if t else []
+        if not rows:
+            inuse_v.set('')
+            return
+        mine = can_write(t)
+        for j, h in enumerate(('tool', 'installed', 'tested with easiermode', '')):
+            tk.Label(tbl, text=h, font=SMALL, fg='#6b7280', bg='white', anchor='w').grid(row=0, column=j,
+                                                                                       sticky='w', padx=(0, 24))
+        for i, (n, have, want, act) in enumerate(rows, 1):
+            tk.Label(tbl, text=n, font=BOLD, bg='white').grid(row=i, column=0, sticky='w', padx=(0, 24))
+            tk.Label(tbl, text=have or 'not installed', font=FONT, bg='white',
+                     fg='#1a1a1a' if have else '#c62828').grid(row=i, column=1, sticky='w', padx=(0, 24))
+            tk.Label(tbl, text=want or '?', font=FONT, bg='white').grid(row=i, column=2, sticky='w', padx=(0, 24))
+            if act == 'ok':
+                tk.Label(tbl, text='● up to date', font=SMALL, bg='#e3f5e8', fg='#1a7f37', padx=6).grid(
+                    row=i, column=3, sticky='w')
+            elif not mine:
+                tk.Label(tbl, text='read-only: ask who installed it', font=SMALL, fg='#6b7280', bg='white').grid(
+                    row=i, column=3, sticky='w')
+            else:
+                b = ttk.Button(tbl, text=('Install %s' if act == 'install' else 'Update to %s') % want,
+                               command=lambda n=n, h=have, w=want: tool_job(t, n, h, w))
+                b.grid(row=i, column=3, sticky='w', pady=1)
+                tool_btns.append(b)
+                tk.Label(tbl, text=TOOL_COST.get(n, ''), font=SMALL, fg='#6b7280', bg='white').grid(
+                    row=i, column=4, sticky='w', padx=(8, 0))
+        inuse_v.set('Update / Install changes only that tool, to the version easiermode was tested with (the old '
+                    'one is kept as <its folder>.bak_<date>).'
+                    if mine else 'This install is read-only for you (a shared install): only the person who made '
+                    'it can update its tools.')
 
     # -- card 1: install / connect --
     _, c1 = card('Install or connect')
-    tk.Label(c1, text='Give the easiermode folder. A new (empty) folder: easiermode and all tools are installed '
-                      'into it (30-60 minutes, about 40 GB, internet; no GPU needed). Your lab\'s easiermode folder '
-                      '(with tools/ inside): it is only connected (about 3 minutes). Run it again at any time: '
-                      'finished steps are skipped. Keep this window open until it says Done.',
+    tk.Label(c1, text='First time? Just press "Install everything (automatic)" below: it checks, asks once, then '
+                      'installs and connects everything. The folder: a new (empty) one gets easiermode and all '
+                      'tools (30-60 min, about 40 GB, internet; no GPU needed); your lab\'s easiermode folder is '
+                      'only connected (about 3 min). Finished steps are skipped; keep this window open until Done.',
              font=FONT, bg='white', justify='left', wraplength=860).grid(row=0, column=0, columnspan=3, sticky='w',
                                                                          pady=(0, 8))
     c1.columnconfigure(1, weight=1)
@@ -265,27 +348,28 @@ def build(root, nb, tk, ttk, messagebox, filedialog):
     pbar = ttk.Progressbar(top2, maximum=100, length=200)
     pbar.pack(side='right', padx=8)
     badges, details = {}, {}
-    c2.columnconfigure(0, weight=1)
-    for i, (key, title, cost) in enumerate(STEPS):
-        r = tk.Frame(c2, bg='white')
-        r.grid(row=3 * i, column=0, sticky='we', pady=(6, 0))
-        tk.Label(r, text=title, font=BOLD, bg='white').pack(side='left')
-        if cost:
-            tk.Label(r, text='  ·  ' + cost, font=FONT, fg='#6b7280', bg='white').pack(side='left')
+    c2.columnconfigure(0, weight=1, uniform='step')
+    c2.columnconfigure(1, weight=1, uniform='step')
+    for i, (key, title, cost) in enumerate(STEPS):          # 2 x 2: 1 2 / 3 4
+        cell = tk.Frame(c2, bg='white', highlightthickness=1, highlightbackground='#e5e7eb')
+        cell.grid(row=i // 2, column=i % 2, sticky='nsew', padx=(0 if i % 2 == 0 else 6, 0), pady=3)
+        cell.columnconfigure(0, weight=1)
+        tk.Label(cell, text='%d. %s' % (i + 1, title), font=BOLD, bg='white', anchor='w').grid(
+            row=0, column=0, sticky='w', padx=8, pady=(4, 0))
+        badges[key] = tk.Label(cell, text='', font=SMALL, width=10, padx=6, pady=1)
+        badges[key].grid(row=0, column=1, sticky='e', padx=6, pady=(4, 0))
+        tk.Label(cell, text=cost, font=SMALL, fg='#6b7280', bg='white', anchor='w').grid(
+            row=1, column=0, columnspan=2, sticky='w', padx=8)
         details[key] = tk.StringVar(value='')
-        tk.Label(c2, textvariable=details[key], font=SMALL, fg='#6b7280', bg='white', anchor='w').grid(
-            row=3 * i + 1, column=0, sticky='we')
-        badges[key] = tk.Label(c2, text='', font=SMALL, width=10, padx=6, pady=2)
-        badges[key].grid(row=3 * i, column=1, rowspan=2, sticky='e', padx=(10, 0))
-        if i < len(STEPS) - 1:
-            ttk.Separator(c2).grid(row=3 * i + 2, column=0, columnspan=2, sticky='we', pady=(6, 0))
+        tk.Label(cell, textvariable=details[key], font=SMALL, fg='#6b7280', bg='white', anchor='w').grid(
+            row=2, column=0, columnspan=2, sticky='w', padx=8, pady=(0, 4))
     bar = tk.Frame(c2, bg='white')
-    bar.grid(row=3 * len(STEPS), column=0, columnspan=2, sticky='w', pady=(12, 0))
+    bar.grid(row=2, column=0, columnspan=2, sticky='w', pady=(8, 0))
     status = tk.StringVar(value='')
 
     # -- card 3: log --
     _, c3 = card('Install log', expand=True)
-    out = tk.Text(c3, height=8, wrap='word', font=(mono, 9), bg='#1e1f24', fg='#e6e6e6',
+    out = tk.Text(c3, height=4, wrap='word', font=(mono, 9), bg='#1e1f24', fg='#e6e6e6',
                   insertbackground='#e6e6e6', relief='flat', padx=8, pady=6)
     out.pack(fill='both', expand=True)
     run = {'proc': None, 'checked': None, 'state': {}}
@@ -299,7 +383,7 @@ def build(root, nb, tk, ttk, messagebox, filedialog):
         bg, fg = BADGE.get(st, BADGE['pending'])
         badges[step].config(text='● ' + st, bg=bg, fg=fg)
         if detail is not None:
-            details[step].set(detail if len(detail) < 130 else detail[:127] + '...')
+            details[step].set(detail if len(detail) < 72 else detail[:69] + '...')
         done = sum(1 for k, _, _ in STEPS if run['state'].get(k) == 'done') + \
             0.5 * sum(1 for k, _, _ in STEPS if run['state'].get(k) == 'running')
         pbar['value'] = 100.0 * done / len(STEPS)
@@ -331,7 +415,7 @@ def build(root, nb, tk, ttk, messagebox, filedialog):
         if bad:
             say('\n'.join(bad) + '\n')
             status.set('Fix this first: ' + bad[0])
-            return
+            return False
         argv = command(folder.get().strip(), no_ma.get(), apply, find_conda(),
                        tools=other_tools(folder.get().strip()))   # workstation/hpc: found by itself
         say('$ %s\n' % ' '.join(argv))
@@ -364,8 +448,68 @@ def build(root, nb, tk, ttk, messagebox, filedialog):
             run['proc'] = None
             root.after(0, finish, apply, code, text, step)
         threading.Thread(target=job, daemon=True).start()
+        return True
+
+    def tool_job(tools, name, have, want):
+        """Install or update one tool: install_tools.sh --only <name>, a check first, then the real run."""
+        if run['proc']:
+            return
+        what = ('Update %s %s -> %s' % (name, have, want)) if have else ('Install %s %s' % (name, want))
+        if not messagebox.askokcancel(what + '?', '%s in\n%s\n\n%s, internet. %s\nRun no jobs that use %s until '
+                                      'it says Done. Keep this window open.' % (
+                                          what, tools, TOOL_COST.get(name, ''),
+                                          'The old one is kept as %s.bak_<date> and put back if it fails.' % name
+                                          if have else '', name)):
+            return
+        out.delete('1.0', 'end')
+        set_busy(True)
+        status.set('%s: checking ...' % what)
+        env = dict(os.environ, PYTHONNOUSERSITE='1')
+        env.pop('PYTHONPATH', None)
+        if machine()[1] == 'no GPU':
+            env.setdefault('CONDA_OVERRIDE_CUDA', '12.9')     # as easy_install.sh: no GPU needed to install
+
+        def job():
+            code = 1
+            for apply in (False, True):
+                argv = tool_command(tools, name, apply, find_conda())
+                root.after(0, say, '$ %s\n' % ' '.join(argv))
+                if apply:
+                    root.after(0, status.set, '%s: running ... (keep this window open)' % what)
+                try:
+                    pr = subprocess.Popen(argv, cwd=REPO, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                          stderr=subprocess.STDOUT, text=True, bufsize=1, env=env,
+                                          start_new_session=True)
+                except OSError as e:
+                    root.after(0, say, 'ERROR: %s\n' % e)
+                    break
+                run['proc'] = pr
+                for line in pr.stdout:
+                    root.after(0, say, line)
+                code = pr.wait()
+                run['proc'] = None
+                if code:
+                    break
+            root.after(0, tool_done, what, apply, code)
+        threading.Thread(target=job, daemon=True).start()
+
+    def tool_done(what, apply, code):
+        set_busy(False)
+        show_inuse()
+        show_state()
+        if code == 0:
+            status.set('Done: %s.' % what)
+        elif not apply:
+            status.set('%s: the check found a problem (see the log). Nothing was changed.' % what)
+        else:
+            status.set('%s stopped (exit %d): the old version is back; see the log.' % (what, code))
 
     def finish(apply, code, text, step):
+        if run.pop('auto', False) and not apply and code == 0 and 'RESULT: dry-run' in text:
+            run['checked'] = settings()
+            set_busy(False)
+            root.after(100, install)            # the automatic button: the check passed, so install now
+            return
         if apply:
             if code == 0:
                 show_state()
@@ -415,11 +559,27 @@ def build(root, nb, tk, ttk, messagebox, filedialog):
         subprocess.Popen([exe, 'gui'], cwd=os.path.expanduser('~'), start_new_session=True)
 
     def set_busy(b):
+        auto_btn.config(state='disabled' if b else 'normal')
         chk_btn.config(state='disabled' if b else 'normal')
         inst_btn.config(state='normal' if (run['checked'] and not b) else 'disabled')
         stop_btn.config(state='normal' if b else 'disabled')
         open_btn.config(state='normal' if (env_path(find_conda()) and not b) else 'disabled')
+        for tb in tool_btns:
+            tb.config(state='disabled' if b else 'normal')
 
+    def automatic():
+        """One button for a first-time user: Check, then (if it passed) the confirm dialog and Install."""
+        s = show_state()
+        if all(s[k][0] == 'done' for k, _, _ in STEPS):
+            status.set('Everything is installed and connected already. To update one tool: "Tools in use now" above.')
+            return
+        run['auto'] = True
+        if not start(False):                    # stopped before it began (e.g. no conda)
+            run.pop('auto', None)
+
+    ttk.Style().configure('Big.TButton', font=BOLD, padding=(12, 6))
+    auto_btn = ttk.Button(bar, text='Install everything (automatic)', style='Big.TButton', command=automatic)
+    auto_btn.pack(side='left', padx=(0, 12))
     chk_btn = ttk.Button(bar, text='Check (changes nothing)', command=lambda: start(False))
     chk_btn.pack(side='left')
     inst_btn = ttk.Button(bar, text='Install', command=install)
@@ -428,8 +588,8 @@ def build(root, nb, tk, ttk, messagebox, filedialog):
     stop_btn.pack(side='left')
     open_btn = ttk.Button(bar, text='Open the full easiermode window', command=open_full)
     open_btn.pack(side='left', padx=6)
-    tk.Label(bar, textvariable=status, font=FONT, fg='#2f55d4', bg='white', justify='left', wraplength=520).pack(
-        side='left', padx=8)
+    tk.Label(c2, textvariable=status, font=FONT, fg='#2f55d4', bg='white', justify='left', wraplength=960).grid(
+        row=3, column=0, columnspan=2, sticky='w', pady=(6, 0))
 
     def describe(*a):
         st = show_state()
@@ -464,7 +624,7 @@ def main():
         return 1
     root = tk.Tk()
     root.title('easiermode tools')
-    root.geometry('1100x900')
+    root.geometry('1100x1000')
     nb = ttk.Notebook(root)
     nb.pack(fill='both', expand=True, padx=6, pady=6)
     stop, busy = build(root, nb, tk, ttk, messagebox, filedialog)

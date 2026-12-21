@@ -84,3 +84,23 @@ def test_tools_in_another_folder_are_kept(tmp_path):
     (folder / 'tools' / 'VERSIONS.txt').write_text('x')
     assert sg.other_tools(str(folder), str(tmp_path)) is None                # its own tools win
     assert sg.command(str(folder), tools=str(lab))[-2:] == ['--tools', str(lab)]
+
+
+def test_tested_versions_come_from_the_install_scripts():
+    v = sg.tested_versions()
+    assert set(v) == set(sg.TOOL_NAMES), v
+    assert all(v[n][0].isdigit() for n in v), v
+
+
+def test_tool_rows_and_command(tmp_path):
+    want = sg.tested_versions()
+    (tmp_path / 'envs').mkdir()
+    (tmp_path / 'VERSIONS.txt').write_text('header\nwarp            %s py311\neasymode        0.9  (tf)\n'
+                                           % want['warp'])
+    rows = {n: (have, act) for n, have, _, act in sg.tool_rows(str(tmp_path))}
+    assert rows['warp'] == (want['warp'], 'ok')
+    assert rows['easymode'] == ('0.9', 'update')
+    assert rows['IceCream'] == (None, 'install')
+    assert sg.can_write(str(tmp_path))
+    c = sg.tool_command(str(tmp_path), 'easymode', True, '/c')
+    assert c[2:] == ['--root', str(tmp_path), '--only', 'easymode', '--conda', '/c/etc/profile.d/conda.sh', '--apply']

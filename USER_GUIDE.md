@@ -241,8 +241,10 @@ skipped, so after an error fix the cause and run the same line again. Expect at 
 installed and connected to its tools.` Then `conda activate easiermode` and `easiermode gui` (or section 4).
 HPC batch-job users still do 3f once. The sections below are the same steps one by one.
 The same with buttons, in a window (a desktop, or an Open OnDemand interactive desktop): `bash
-~/easiermode/scripts/setup_gui.sh` ("Check", then "Install"; each step's progress at the bottom). It needs only
-conda. There you give the easiermode folder: a new folder gets easiermode cloned into it, your lab's easiermode
+~/easiermode/scripts/setup_gui.sh`: press "Install everything (automatic)" (it checks, asks once, then installs;
+or "Check", then "Install"; each step's progress below). It needs only conda. Its top card shows each tool's
+installed and tested version, with an Update / Install button per tool (terminal: `bash
+<easiermode>/scripts/install_tools.sh --root <tools folder> --only <tool>`, a dry-run; add `--apply`). There you give the easiermode folder: a new folder gets easiermode cloned into it, your lab's easiermode
 folder is used as it is (terminal: `--folder <folder>`). Later it is also the Tools tab of `easiermode gui`.
 
 On the HPC first log in: `ssh <user name>@<cluster login host>`.

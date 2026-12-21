@@ -20,6 +20,10 @@
 #   --repo <folder>     easiermode repo (default: the repo this script is in; with sbatch, submit from the repo
 #                       folder or give --repo)
 #   --no-missalignment  skip MissAlignment (11 GB)
+#   --only <tool>       install or update ONE tool in a finished install (--root): warp, easymode, AreTomo3,
+#                       miss-alignment, cryoCARE or IceCream, at the version this script pins. The old one is
+#                       moved to <its folder>.bak_<date> first (put back if the update fails or is stopped; delete
+#                       it by hand later) and its line in VERSIONS.txt is replaced. Run no jobs with it meanwhile.
 #
 # Run it on a machine with a GPU (workstation, or an HPC interactive GPU session): conda checks the CUDA driver
 # when it installs warp's PyTorch, so on a node without a GPU it stops before installing anything. (Only if you
@@ -32,12 +36,12 @@
 # Copyright (C) 2026 Van Andel Institute. Free software under the GNU GPL v3 or later: see LICENSE and NOTICE.md.
 set -Eeuo pipefail   # -E: the error report below also covers failures inside shell functions (conda)
 
-SCRIPT_VERSION=0.4.0
+SCRIPT_VERSION=0.5.0
 ROOT=
 CONDA_SH=
 REPO="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
 [ -n "${SLURM_SUBMIT_DIR:-}" ] && [ -f "$SLURM_SUBMIT_DIR/environment.yml" ] && REPO="$SLURM_SUBMIT_DIR"
-APPLY=0; MA=1
+APPLY=0; MA=1; ONLY=
 ARGS="$*"
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -46,7 +50,8 @@ while [ $# -gt 0 ]; do
     --conda) CONDA_SH="$2"; shift ;;
     --repo) REPO="$2"; shift ;;
     --no-missalignment) MA=0 ;;
-    -h|--help) sed -n '2,30p' "$0"; exit 0 ;;
+    --only) ONLY="$2"; shift ;;
+    -h|--help) sed -n '2,34p' "$0"; exit 0 ;;
     *) echo "unknown option: $1"; exit 2 ;;
   esac
   shift
@@ -57,6 +62,13 @@ AT_URL=https://github.com/czimaginginstitute/AreTomo3/releases/download/v2.2.2/A
 AT_BIN=AreTomo3_2.2.2_07-11-2025
 
 [ -z "$ROOT" ] && ROOT="$REPO/tools"
+case "$ONLY" in ''|warp|easymode|AreTomo3|cryoCARE|IceCream) ;; miss-alignment) MA=1 ;;
+  *) echo "--only: warp, easymode, AreTomo3, miss-alignment, cryoCARE or IceCream, not $ONLY"; exit 2 ;; esac
+want() { [ -z "$ONLY" ] || [ "$ONLY" = "$1" ]; }
+tool_dir() {    # the folder of one tool in an install
+  case "$1" in warp|easymode|miss-alignment) echo "$ROOT/envs/$1" ;; AreTomo3) echo "$ROOT/AreTomo3" ;;
+    cryoCARE) echo "$ROOT/envs/cryocare" ;; IceCream) echo "$ROOT/envs/icecream" ;; esac
+}
 # Never mix in packages from ~/.local (pip install --user) or PYTHONPATH: the tool envs must hold their own
 # tested versions, also for other people using the same install.
 export PYTHONNOUSERSITE=1
@@ -83,7 +95,12 @@ echo
 echo "== Checks"
 ok=1
 EXISTS=0
-if [ ! -e "$ROOT" ]; then
+if [ -n "$ONLY" ]; then
+  if [ ! -d "$ROOT/envs" ]; then echo "   STOP  --only needs a finished install as --root ($ROOT has no envs/)"; ok=0
+  elif [ ! -w "$ROOT/envs" ] || [ ! -w "$ROOT" ]; then
+    echo "   STOP  $ROOT is read-only for you (a shared install?): only the person who made it updates it"; ok=0
+  else echo "   OK    tool install: $ROOT (writable)"; fi
+elif [ ! -e "$ROOT" ]; then
   echo "   OK    $ROOT does not exist yet"
 elif [ "$ROOT" = "$REPO" ] || [ "$ROOT" = "$(readlink -m "$HOME")" ] || [ "$ROOT" = / ]; then
   echo "   STOP  --root $ROOT is the repo, your home or /; choose a new folder"; ok=0
@@ -102,7 +119,8 @@ elif [ -d "$ROOT" ] && { [ -z "$(ls -A "$ROOT")" ] || [ -d "$ROOT/envs" ] || [ -
 else
   echo "   STOP  $ROOT exists and is not an easiermode tool install (no envs/, logs/, VERSIONS.txt); choose another --root"; ok=0
 fi
-if [ -w "$(dirname "$ROOT")" ]; then echo "   OK    can write in $(dirname "$ROOT")"
+if [ -n "$ONLY" ]; then :
+elif [ -w "$(dirname "$ROOT")" ]; then echo "   OK    can write in $(dirname "$ROOT")"
 else echo "   STOP  cannot write in $(dirname "$ROOT")"; ok=0; fi
 if [ -f "$CONDA_SH" ]; then echo "   OK    conda.sh found"; else echo "   STOP  conda.sh not found: $CONDA_SH"; ok=0; fi
 if [ -f "$REPO/environment.yml" ] && [ -d "$REPO/models/missalignment" ]; then echo "   OK    easiermode repo found"
@@ -134,19 +152,35 @@ fi
 [ $ok = 1 ] || { echo; echo "Stopped because of the STOP line(s) above. Nothing was changed."; exit 1; }
 E=$ROOT/envs
 
+TS=$(date +%Y%m%d_%H%M%S)
+D=; [ -n "$ONLY" ] && D=$(tool_dir "$ONLY")
 echo
-echo "== Plan (everything goes under $ROOT)"
-echo "   1. envs/warp            warp $WARP_VER (CUDA 12.9 build)             ~13 GB"
-echo "   2. envs/easymode        easymode $EM_VER, TensorFlow $TF_VER            ~5 GB"
-echo "   3. AreTomo3/            AreTomo3 2.2.2 binary + its libraries (CUDA 12.8 runtime, cuFFT, libtiff...) + wrapper  ~0.3 GB"
-[ $MA = 1 ] && echo "   4. envs/miss-alignment  miss-alignment $MA_VER, torch $TORCH_VER, torch-projectors cu129  ~11 GB (+ pretrained models ~30 MB in <repo>/models)"
-echo "   4b. envs/cryocare       cryoCARE 0.2.2, TensorFlow $TF_VER (denoise.method: cryocare)  ~5 GB"
-echo "   4c. envs/icecream       IceCream 0.4.0, torch 2.8.0 (denoise.method: icecream)  ~8 GB"
+if [ -n "$ONLY" ]; then
+  OLD=$(awk -v t="$ONLY" '$1==t{$1=""; sub(/^ +/, ""); print; exit}' "$ROOT/VERSIONS.txt" 2>/dev/null || true)
+  echo "== Plan: $([ -e "$D" ] && echo update || echo install) $ONLY in $ROOT"
+  echo "   now    : ${OLD:-not installed}"
+  if [ -e "$D" ]; then
+    echo "   the old one is moved to $D.bak_$TS first (put back if this fails or is stopped; delete it by hand later)"
+  fi
+  [ "$ONLY" = easymode ] && echo "   easymode's warp_wrapper patch is made again by the next easiermode run (its step wrapper)"
+  echo "   Run no jobs that use $ONLY until this is done. It becomes:"
+else
+  echo "== Plan (everything goes under $ROOT)"
+fi
+want warp && echo "   1. envs/warp            warp $WARP_VER (CUDA 12.9 build)             ~13 GB"
+want easymode && echo "   2. envs/easymode        easymode $EM_VER, TensorFlow $TF_VER            ~5 GB"
+want AreTomo3 && echo "   3. AreTomo3/            AreTomo3 2.2.2 binary + its libraries (CUDA 12.8 runtime, cuFFT, libtiff...) + wrapper  ~0.3 GB"
+[ $MA = 1 ] && want miss-alignment && echo "   4. envs/miss-alignment  miss-alignment $MA_VER, torch $TORCH_VER, torch-projectors cu129  ~11 GB (+ pretrained models ~30 MB in <repo>/models)"
+want cryoCARE && echo "   4b. envs/cryocare       cryoCARE 0.2.2, TensorFlow $TF_VER (denoise.method: cryocare)  ~5 GB"
+want IceCream && echo "   4c. envs/icecream       IceCream 0.4.0, torch 2.8.0 (denoise.method: icecream)  ~8 GB"
 echo "   5. VERSIONS.txt, logs/  (what was installed, full install logs)"
-echo "   Then (by hand, see the end): easiermode setup per user, easiermode wrapper patch once, chmod read-only."
+[ -z "$ONLY" ] && echo "   Then (by hand, see the end): easiermode setup per user, easiermode wrapper patch once, chmod read-only."
 if [ $APPLY = 0 ]; then echo; echo "Dry-run only. Nothing changed. Now you can run it again with --apply to install."; exit 0; fi
 
-if [ $EXISTS = 1 ]; then
+if [ -n "$ONLY" ]; then
+  [ -f "$ROOT/VERSIONS.txt" ] && cp -p "$ROOT/VERSIONS.txt" "$ROOT/VERSIONS.txt.bak_$TS"
+  if [ -e "$D" ]; then mv "$D" "$D.bak_$TS"; echo "moved the old $ONLY to $D.bak_$TS"; fi
+elif [ $EXISTS = 1 ]; then
   echo
   if [ ! -t 0 ]; then
     echo "Stopped: $ROOT exists and this script cannot ask (no terminal, e.g. a batch job). Nothing was changed."
@@ -176,16 +210,31 @@ on_error() {
     echo "------------------------------------------------------------------------"
     tail -n 40 "$STEP_LOG" | sed 's/^/  /'
     echo "------------------------------------------------------------------------"
-    if grep -q "__cuda" "$STEP_LOG"; then
+    if grep -q "nothing provides __cuda" "$STEP_LOG"; then
       echo "Cause: conda found no CUDA driver on $(hostname -s). Run the install on a GPU machine (see the top of this script)."
     fi
   fi
+  if [ -n "$ONLY" ]; then restore_old; exit "$code"; fi
   echo "Install NOT finished. Fix the cause above and run the same command again; it offers to delete the"
   echo "unfinished install in $ROOT first."
   exit "$code"
 }
+restore_old() {   # --only: put the old tool and VERSIONS.txt back after a failed or stopped update
+  rm -rf "$D"
+  if [ -e "$D.bak_$TS" ]; then mv "$D.bak_$TS" "$D"; fi
+  if [ -f "$ROOT/VERSIONS.txt.bak_$TS" ]; then mv "$ROOT/VERSIONS.txt.bak_$TS" "$ROOT/VERSIONS.txt"; fi
+  rm -rf "$ROOT/.pkgs" "$ROOT/.pip_cache" "$ROOT/.pip_cache_ic" "$ROOT/.pip_cache_cc"
+  echo "Update NOT done: the old $ONLY is back in $D, as before."
+}
+stopped() {
+  trap - ERR INT TERM; exec 1>&3 2>&4
+  echo; echo "Stopped in step \"$STEP\"."
+  if [ -n "$ONLY" ]; then restore_old; else echo "Install NOT finished; run the same command again to start over."; fi
+  exit "$1"
+}
 trap 'on_error $?' ERR
-trap 'trap - ERR; exec 1>&3 2>&4; echo; echo "Stopped by Ctrl+C in step \"$STEP\". Install NOT finished; run the same command again to start over."; exit 130' INT
+trap 'stopped 130' INT
+trap 'stopped 143' TERM
 
 mkdir -p "$E" "$ROOT/logs"
 L=$ROOT/logs
@@ -193,17 +242,22 @@ source "$CONDA_SH"
 export CONDA_PKGS_DIRS=$ROOT/.pkgs   # own package cache (shared cache may not be writable)
 export PIP_CACHE_DIR=$ROOT/.pip_cache
 
+if want warp; then
 step "1/5 warp" "$L/warp.log"
 CONDA_CHANNEL_PRIORITY=flexible conda create -p "$E/warp" "warp=$WARP_VER" --override-channels \
   -c warpem -c nvidia/label/cuda-12.9.0 -c conda-forge -y > "$L/warp.log" 2>&1
 conda list -p "$E/warp" | grep -E '^warp '
+fi
 
+if want easymode; then
 step "2/5 easymode" "$L/easymode.log"
 conda create -p "$E/easymode" python=3.10 git --override-channels -c conda-forge -y > "$L/easymode.log" 2>&1
 "$E/easymode/bin/pip" install "tensorflow[and-cuda]==$TF_VER" >> "$L/easymode.log" 2>&1
 "$E/easymode/bin/pip" install "easymode==$EM_VER" >> "$L/easymode.log" 2>&1
 "$E/easymode/bin/pip" show easymode | grep -E '^(Name|Version)'
+fi
 
+if want AreTomo3; then
 step "3/5 AreTomo3" "$L/aretomo3.log"
 T=$(mktemp -d "$ROOT/.dl_XXXX")      # own empty folder for the download
 curl -sSL -o "$T/at3.zip" "$AT_URL" 2>> "$L/aretomo3.log"
@@ -229,8 +283,9 @@ fi
 echo "   ok    all AreTomo3 libraries are in $A/lib (libcuda.so.1 comes from the GPU driver)"
 "$A/AreTomo3" --version 2>/dev/null | grep -i "^version" | head -1 || echo "   (AreTomo3 --version needs a GPU node; check it in a job)"
 rm -rf "$T"
+fi
 
-if [ $MA = 1 ]; then
+if [ $MA = 1 ] && want miss-alignment; then
   step "4/5 miss-alignment" "$L/missalignment.log"
   conda create -p "$E/miss-alignment" --override-channels -c conda-forge python=3.12 cuda-toolkit=12.9 -y \
     > "$L/missalignment.log" 2>&1
@@ -250,32 +305,59 @@ if [ $MA = 1 ]; then
     echo "   WARN  pretrained models could not be downloaded (see $L/missalignment.log); later, with internet:"
     echo "         MISS_ALIGNMENT_CACHE_DIR=$REPO/models/missalignment $E/miss-alignment/bin/miss-alignment download-models"
   fi
-else
+elif [ -z "$ONLY" ]; then
   step "4/5 miss-alignment skipped (--no-missalignment)"
 fi
 
-step "4b/5 cryoCARE" "$L/cryocare.log"
-bash "$REPO/scripts/install_cryocare.sh" --root "$ROOT" --conda "$CONDA_SH" --apply
+if want cryoCARE; then
+  step "4b/5 cryoCARE" "$L/cryocare.log"
+  bash "$REPO/scripts/install_cryocare.sh" --root "$ROOT" --conda "$CONDA_SH" --apply
+fi
 
-step "4c/5 IceCream" "$L/icecream.log"
-bash "$REPO/scripts/install_icecream.sh" --root "$ROOT" --conda "$CONDA_SH" --apply
+if want IceCream; then
+  step "4c/5 IceCream" "$L/icecream.log"
+  bash "$REPO/scripts/install_icecream.sh" --root "$ROOT" --conda "$CONDA_SH" --apply
+fi
 
 step "5/5 VERSIONS.txt"
 OVR=
 [ -n "${CONDA_OVERRIDE_CUDA+x}" ] && OVR=" (CONDA_OVERRIDE_CUDA=$CONDA_OVERRIDE_CUDA)"
-{
-  echo "easiermode shared tools, installed $(date '+%F %T') by $USER on $(hostname -s) with install_tools.sh $SCRIPT_VERSION$OVR"
-  echo "warp            $(conda list -p "$E/warp" | awk '$1=="warp"{print $2" "$3}')"
-  echo "easymode        $("$E/easymode/bin/pip" show easymode | awk '/^Version/{print $2}')  (tensorflow $TF_VER)"
-  echo "AreTomo3        2.2.2 (07-11-2025)"
-  [ $MA = 1 ] && echo "miss-alignment  $("$E/miss-alignment/bin/pip" show miss-alignment | awk '/^Version/{print $2}')  (torch $TORCH_VER)"
-  echo "cryoCARE        $("$E/cryocare/bin/pip" show cryoCARE | awk '/^Version/{print $2}')  (tensorflow $TF_VER)"
-  echo "IceCream        $("$E/icecream/bin/pip" show icecream | awk '/^Version/{print $2}')  (torch 2.8.0)"
-  echo "envs: easymode=$E/easymode warp=$E/warp missalignment=$E/miss-alignment aretomo3=$ROOT/AreTomo3/AreTomo3"
-} > "$ROOT/VERSIONS.txt"
-trap - ERR INT
+vline() {     # the VERSIONS.txt line of one tool
+  case "$1" in
+    warp) echo "warp            $(conda list -p "$E/warp" | awk '$1=="warp"{print $2" "$3}')" ;;
+    easymode) echo "easymode        $("$E/easymode/bin/pip" show easymode | awk '/^Version/{print $2}')  (tensorflow $TF_VER)" ;;
+    AreTomo3) echo "AreTomo3        2.2.2 (07-11-2025)" ;;
+    miss-alignment) echo "miss-alignment  $("$E/miss-alignment/bin/pip" show miss-alignment | awk '/^Version/{print $2}')  (torch $TORCH_VER)" ;;
+    cryoCARE) echo "cryoCARE        $("$E/cryocare/bin/pip" show cryoCARE | awk '/^Version/{print $2}')  (tensorflow $TF_VER)" ;;
+    IceCream) echo "IceCream        $("$E/icecream/bin/pip" show icecream | awk '/^Version/{print $2}')  (torch 2.8.0)" ;;
+  esac
+}
+if [ -n "$ONLY" ]; then
+  # replace this tool's line (the add-on installers append one), keep the others
+  NEW="$(vline "$ONLY")  (updated $(date '+%F') by $USER with install_tools.sh $SCRIPT_VERSION$OVR)"
+  { awk -v t="$ONLY" '$1!=t' "$ROOT/VERSIONS.txt" 2>/dev/null || true; echo "$NEW"; } > "$ROOT/VERSIONS.txt.new"
+  mv "$ROOT/VERSIONS.txt.new" "$ROOT/VERSIONS.txt"
+  rm -f "$ROOT/VERSIONS.txt.bak_$TS"
+else
+  {
+    echo "easiermode shared tools, installed $(date '+%F %T') by $USER on $(hostname -s) with install_tools.sh $SCRIPT_VERSION$OVR"
+    for t in warp easymode AreTomo3 miss-alignment cryoCARE IceCream; do
+      if [ $t != miss-alignment ] || [ $MA = 1 ]; then vline $t; fi
+    done
+    echo "envs: easymode=$E/easymode warp=$E/warp missalignment=$E/miss-alignment aretomo3=$ROOT/AreTomo3/AreTomo3"
+  } > "$ROOT/VERSIONS.txt"
+fi
+trap - ERR INT TERM
 cat "$ROOT/VERSIONS.txt"
 rm -rf "$ROOT/.pkgs" "$ROOT/.pip_cache"
+if [ -n "$ONLY" ]; then
+  echo
+  echo "== Done: $ONLY in $ROOT is the version above."
+  if [ -e "$D.bak_$TS" ]; then
+    echo "   The old one is in $D.bak_$TS: delete it by hand once a dataset ran well (rm -rf $D.bak_$TS)."
+  fi
+  exit 0
+fi
 # site for "easiermode setup": a Slurm cluster (sbatch exists here) or a workstation
 SITE=workstation; command -v sbatch >/dev/null 2>&1 && SITE=hpc
 

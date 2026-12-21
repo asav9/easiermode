@@ -31,8 +31,12 @@ bash ~/easiermode/scripts/easy_install.sh --apply
 
 The second line only checks and shows the plan; the third does it (up to about 1 h, keep the terminal open).
 Prefer a window (a desktop, or an Open OnDemand interactive desktop on an HPC)? After the `git clone` line,
-`bash ~/easiermode/scripts/setup_gui.sh` opens the same install with buttons ("Check", then "Install") and
-shows each step's progress; it needs only conda, nothing else installed yet. There you give the easiermode
+`bash ~/easiermode/scripts/setup_gui.sh` opens the same install with buttons: a first-time user presses only
+"Install everything (automatic)" (it checks, asks once, then installs and connects everything; "Check" and
+"Install" do the same in two steps) and sees each step's progress; it needs only conda, nothing else installed
+yet. Its top card lists each tool with its installed version and the version easiermode was tested with, with an
+Update / Install button per tool (`scripts/install_tools.sh --root <tools> --only <tool>`; the old one is kept as
+`<its folder>.bak_<date>` and put back if the update fails; read-only for users of a lab's shared install). There you give the easiermode
 folder: a new folder gets easiermode cloned into it (and its tools), your lab's easiermode folder is used as it is.
 In the terminal the same is `--folder <folder>`.
 Your lab already has a tool install? Add `--tools <its tools folder>` to both lines: then it takes about 3
