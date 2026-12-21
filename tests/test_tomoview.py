@@ -1,0 +1,113 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+import os
+
+import pytest
+
+from easiermode import tomoview as tv
+
+np = pytest.importorskip('numpy')
+mrcfile = pytest.importorskip('mrcfile')
+
+
+def _tomo(path, nz=12, ny=40, nx=30):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    a = np.random.default_rng(0).normal(size=(nz, ny, nx)).astype(np.float32)
+    with mrcfile.new(path, overwrite=True) as m:
+        m.set_data(a)
+
+
+def _project(tmp_path):
+    w = str(tmp_path / 'proj')
+    rec = os.path.join(w, tv.RECON)
+    for ts in ('TS_1_ts_01', 'TS_1_ts_010', 'TS_2_ts_001'):
+        f = '%s_10.00Apx.mrc' % ts
+        _tomo(os.path.join(rec, f))
+        for sub in ('even', 'odd', 'ctf'):
+            _tomo(os.path.join(rec, sub, f), nz=4)
+        open(os.path.join(rec, f[:-4] + '.png'), 'w').write('png')
+        _tomo(os.path.join(w, 'denoised_iso', f))
+        _tomo(os.path.join(w, 'segmented', '%s_10.00Apx__membrane.mrc' % ts), nz=4)
+    _tomo(os.path.join(w, 'denoised_cryocare_icecream', 'TS_1_ts_01_10.00Apx.mrc'))
+    _tomo(os.path.join(w, 'cryocare_halves', 'even', 'TS_1_ts_01_10.00Apx.mrc'), nz=4)
+    _tomo(os.path.join(w, 'warp_frameseries', 'TS_1_ts_01_001.mrc'), nz=2)
+    os.makedirs(os.path.join(w, 'validation'))
+    open(os.path.join(w, 'validation', 'validation.csv'), 'w').write(
+        'tilt_series,mdoc_tilts,used_tilts,thickness_A,ts_ctf_res,flags\n'
+        'TS_1_ts_01,41,35,1887.0,22.6,ctf>10\nTS_2_ts_001,41,37,2886.0,7.8,\n')
+    return w
+
+
+def _files(w):
+    out = set()
+    for d, _, fs in os.walk(w):
+        for f in fs:
+            p = os.path.join(d, f)
+            out.add((os.path.relpath(p, w), os.path.getsize(p)))
+    return out
+
+
+def test_sources_metrics_thumbnail(tmp_path):
+    w = _project(tmp_path)
+    assert [s for s, _ in tv.sources(w)] == ['reconstruction', 'denoised_cryocare_icecream', 'denoised_iso']
+    assert [t for t, _ in tv.tomograms(w, tv.RECON)] == ['TS_1_ts_01', 'TS_1_ts_010', 'TS_2_ts_001']
+    m = tv.metrics(w)
+    assert tv.metric_text(m['TS_1_ts_01']) == 'CTF 22.6 A, 189 nm, 35/41 tilts, flag: ctf>10'
+    assert tv.metric_text(None) == 'no validation report'
+    p = tv.thumbnail(w, tv.RECON, 'TS_1_ts_01', tv.tomograms(w, tv.RECON)[0][1], size=20)
+    assert p == os.path.join(w, 'thumbnails', 'reconstruction', 'TS_1_ts_01.png') and os.path.getsize(p) > 0
+    assert max(tv.xz(tv.tomograms(w, tv.RECON)[0][1], size=20).size) <= 20
+
+
+def test_choice_round_trip(tmp_path):
+    w = _project(tmp_path)
+    assert tv.read_choice(w) == {} and tv.excluded(w) == []
+    tv.write_choice(w, {'TS_1_ts_01': 'exclude', 'TS_2_ts_001': 'keep'})
+    assert tv.excluded(w) == ['TS_1_ts_01']
+
+
+def test_move_excluded_and_put_back(tmp_path):
+    w = _project(tmp_path)
+    before = _files(w)
+    items = tv.files_of(w, ['TS_1_ts_01'])
+    got = sorted(r for r, _ in items)
+    # its reconstruction + halves + ctf + png, denoised and segmented copies, cryoCARE halves; NOT TS_1_ts_010
+    assert len(got) == 9, got
+    assert not any('TS_1_ts_010' in r or 'warp_frameseries' in r for r in got)
+    assert tv.move_away(w, items) == 9
+    assert not os.path.exists(os.path.join(w, tv.RECON, 'TS_1_ts_01_10.00Apx.mrc'))
+    assert os.path.isfile(os.path.join(w, '_excluded', tv.RECON, 'TS_1_ts_01_10.00Apx.mrc'))
+    assert os.path.isfile(os.path.join(w, tv.RECON, 'TS_1_ts_010_10.00Apx.mrc'))
+    assert len(tv.excluded_items(w)) == 9
+    moved, left = tv.put_back(w)
+    assert (moved, left) == (9, [])
+    after = {f for f in _files(w) if not f[0].startswith('_excluded')}
+    assert after == before
+
+
+def test_move_a_version_and_refusals(tmp_path):
+    w = _project(tmp_path)
+    items = tv.folder_items(w, 'denoised_cryocare_icecream')
+    assert [r for r, _ in items] == ['denoised_cryocare_icecream', 'cryocare_halves']
+    assert tv.move_away(w, items) == 2
+    assert not os.path.exists(os.path.join(w, 'cryocare_halves'))
+    assert 'denoised_cryocare_icecream' not in dict(tv.sources(w))
+    with pytest.raises(ValueError):
+        tv.folder_items(w, 'warp_frameseries')
+    with pytest.raises(ValueError):
+        tv.move_away(w, [('warp_frameseries/TS_1_ts_01_001.mrc', 0)])
+    with pytest.raises(ValueError):
+        tv.move_away(w, [('../elsewhere', 0)])
+    assert tv.put_back(w) == (2, [])
+    assert os.path.isdir(os.path.join(w, 'cryocare_halves', 'even'))
+
+
+def test_post_skips_excluded(tmp_path):
+    from easiermode import post
+    w = _project(tmp_path)
+    cfg = {'project': {'work': w}, 'recon': {'tomo_apix': 10.0}}
+    assert post.post_settings(cfg)['patterns'] == ['*_10.00Apx.mrc']
+    tv.write_choice(w, {'TS_1_ts_01': 'exclude'})
+    p = post.post_settings(cfg)
+    assert p['skipped'] == ['TS_1_ts_01']
+    assert p['patterns'] == ['TS_1_ts_010_10.00Apx.mrc', 'TS_2_ts_001_10.00Apx.mrc']
+    assert post.post_settings(cfg, ts=['TS_1_ts_01'])['patterns'] == ['TS_1_ts_01_10.00Apx.mrc']   # named wins

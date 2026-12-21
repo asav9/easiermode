@@ -755,6 +755,10 @@ def main(work=None):
         var['work'].set(os.path.abspath(os.path.expanduser(work)))
         load_existing()
 
+    # ---------------- Tomograms tab ----------------
+    from . import tomo_gui
+    tomo_show = tomo_gui.build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, var['work'])
+
     def tab_changed(e):
         i = nb.index('current')
         if i == 1:
@@ -762,6 +766,8 @@ def main(work=None):
         elif i == 2:
             on_post_tab()
             post_refresh()
+        elif i == 3:
+            tomo_show()
     nb.bind('<<NotebookTabChanged>>', tab_changed)
     if work or os.path.isfile(os.path.expanduser('~/.easiermode/settings.yaml')):
         nb.select(1)                # set up already: start at Project (Tools stays the first tab)

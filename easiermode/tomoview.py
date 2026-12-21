@@ -1,0 +1,308 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Van Andel Institute. Free software under the GNU GPL v3 or later: see LICENSE and NOTICE.md.
+"""The Tomograms tab of easiermode gui: look at a project's tomograms, keep or exclude them, tidy up.
+
+  sources     the reconstructions (warp_tiltseries/reconstruction/) and every denoised_*/ folder with tomograms
+  thumbnails  the central XY slice (mean of 9 slices, 2-98 % contrast, y up as in 3dmod) as a PNG in
+              <work>/thumbnails/<source>/; made once (one slice is read, not the whole file), remade when the
+              tomogram is newer
+  choice      <work>/tomogram_choice.txt: one tilt series per line, "keep" or "exclude". easiermode post skips
+              the excluded ones (unless --ts or --best names tilt series)
+  move away   files of excluded tilt series, or a whole denoised_*/ folder, are MOVED (not deleted) to
+              <work>/_excluded/ with the same relative path; "put back" moves them back. Raw data,
+              warp_frameseries/, motion/CTF results and trained models are never touched. Delete _excluded/ by
+              hand when you are sure.
+"""
+
+import csv
+import os
+import re
+import shutil
+import time
+
+RECON = os.path.join('warp_tiltseries', 'reconstruction')
+CHOICE = 'tomogram_choice.txt'
+THUMBS = 'thumbnails'
+EXCLUDED = '_excluded'
+NAME_RE = re.compile(r'^(?P<ts>.+?)_\d+\.\d+Apx\.mrc$')
+# intermediate files made from one denoised version (they can be made again); moved together with it
+EXTRAS = {'denoised_cryocare_icecream': ['cryocare_halves']}
+
+
+def ts_name(filename):
+    """Tilt series name of a tomogram file (TS_6_ts_004_10.00Apx.mrc -> TS_6_ts_004)."""
+    m = NAME_RE.match(filename)
+    return m.group('ts') if m else filename[:-4] if filename.endswith('.mrc') else filename
+
+
+def _mrcs(folder):
+    try:
+        return sorted(f for f in os.listdir(folder) if f.endswith('.mrc') and not f.startswith('.'))
+    except OSError:
+        return []
+
+
+def sources(work):
+    """[(label, folder relative to work)]: reconstruction first, then the denoised_*/ folders with tomograms."""
+    out = [('reconstruction', RECON)] if _mrcs(os.path.join(work, RECON)) else []
+    try:
+        names = sorted(os.listdir(work))
+    except OSError:
+        return out
+    for n in names:
+        if n.startswith('denoised_') and os.path.isdir(os.path.join(work, n)) and _mrcs(os.path.join(work, n)):
+            out.append((n, n))
+    return out
+
+
+def tomograms(work, rel):
+    """[(tilt series, file path)] in <work>/<rel>, sorted by name."""
+    d = os.path.join(work, rel)
+    return sorted((ts_name(f), os.path.join(d, f)) for f in _mrcs(d))
+
+
+def metrics(work):
+    """{tilt series: row of validation/validation.csv} ({} if there is no report)."""
+    p = os.path.join(work, 'validation', 'validation.csv')
+    try:
+        with open(p, newline='') as fh:
+            return {r['tilt_series']: r for r in csv.DictReader(fh) if r.get('tilt_series')}
+    except (OSError, csv.Error, KeyError):
+        return {}
+
+
+def metric_text(row):
+    """Short line for a tomogram card: CTF resolution, thickness, used tilts, flags."""
+    if not row:
+        return 'no validation report'
+    parts = []
+    if row.get('ts_ctf_res'):
+        parts.append('CTF %s A' % row['ts_ctf_res'])
+    if row.get('thickness_A'):
+        try:
+            parts.append('%d nm' % round(float(row['thickness_A']) / 10))
+        except ValueError:
+            pass
+    if row.get('used_tilts'):
+        parts.append('%s/%s tilts' % (row['used_tilts'], row.get('mdoc_tilts') or '?'))
+    if row.get('flags'):
+        parts.append('flag: %s' % row['flags'])
+    return ', '.join(parts)
+
+
+# ---------------- keep / exclude ----------------
+
+def read_choice(work):
+    """{tilt series: 'keep' | 'exclude'} from <work>/tomogram_choice.txt ({} if none)."""
+    got = {}
+    try:
+        lines = open(os.path.join(work, CHOICE)).read().splitlines()
+    except OSError:
+        return got
+    for l in lines:
+        w = l.split('#', 1)[0].split()
+        if len(w) >= 2 and w[1] in ('keep', 'exclude'):
+            got[w[0]] = w[1]
+    return got
+
+
+def write_choice(work, choice):
+    """Write <work>/tomogram_choice.txt (only the excluded ones matter; keep is the default)."""
+    p = os.path.join(work, CHOICE)
+    lines = ['# easiermode: keep or exclude per tilt series (the Tomograms tab of easiermode gui writes this).',
+             '# easiermode post skips the excluded ones. Written %s.' % time.strftime('%Y-%m-%d %H:%M')]
+    lines += ['%s %s' % (k, v) for k, v in sorted(choice.items())]
+    tmp = p + '.tmp'
+    with open(tmp, 'w') as fh:
+        fh.write('\n'.join(lines) + '\n')
+    os.replace(tmp, p)
+    return p
+
+
+def excluded(work):
+    return sorted(k for k, v in read_choice(work).items() if v == 'exclude')
+
+
+# ---------------- pictures ----------------
+
+def _norm(a):
+    import numpy as np
+    a = np.asarray(a, dtype=np.float32)
+    lo, hi = np.percentile(a, (2, 98))
+    if hi <= lo:
+        hi = lo + 1
+    return (np.clip((a - lo) / (hi - lo), 0, 1) * 255).astype(np.uint8)
+
+
+def _image(a, size):
+    """uint8 picture of a 2D array, y up (as 3dmod), longest side <= size."""
+    from PIL import Image
+    im = Image.fromarray(_norm(a)[::-1])
+    im.thumbnail((size, size))
+    return im
+
+
+def shape(path):
+    """(nz, ny, nx) of a tomogram, read from its header."""
+    import mrcfile
+    with mrcfile.mmap(path, permissive=True, mode='r') as m:
+        return tuple(int(x) for x in m.data.shape)
+
+
+def xy(path, z=None, size=700, depth=5):
+    """PIL picture of the XY slice z (default: the middle), the mean of `depth` slices around it."""
+    import mrcfile
+    with mrcfile.mmap(path, permissive=True, mode='r') as m:
+        nz = m.data.shape[0]
+        z = nz // 2 if z is None else max(0, min(nz - 1, int(z)))
+        a, b = max(0, z - depth // 2), min(nz, z + depth // 2 + 1)
+        return _image(m.data[a:b].astype('float32').mean(axis=0), size)
+
+
+def xz(path, size=700, depth=5):
+    """PIL picture of the XZ slice through the middle of y (z up)."""
+    import mrcfile
+    with mrcfile.mmap(path, permissive=True, mode='r') as m:
+        ny = m.data.shape[1]
+        a, b = max(0, ny // 2 - depth // 2), min(ny, ny // 2 + depth // 2 + 1)
+        return _image(m.data[:, a:b, :].astype('float32').mean(axis=1), size)
+
+
+def thumb_path(work, rel, ts):
+    label = 'reconstruction' if rel == RECON else rel
+    return os.path.join(work, THUMBS, label, ts + '.png')
+
+
+def thumbnail(work, rel, ts, path, size=220):
+    """The PNG of the central XY slice of one tomogram; made if missing or older than the tomogram."""
+    out = thumb_path(work, rel, ts)
+    if os.path.isfile(out) and os.path.getmtime(out) >= os.path.getmtime(path):
+        return out
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    im = xy(path, size=size, depth=9)
+    tmp = out + '.tmp.png'
+    im.save(tmp)
+    os.replace(tmp, out)
+    return out
+
+
+# ---------------- move away (reversible) ----------------
+
+def _size(p):
+    if os.path.isfile(p) or os.path.islink(p):
+        return os.path.getsize(p) if os.path.isfile(p) else 0
+    n = 0
+    for d, _, fs in os.walk(p):
+        for f in fs:
+            fp = os.path.join(d, f)
+            if os.path.isfile(fp) and not os.path.islink(fp):
+                n += os.path.getsize(fp)
+    return n
+
+
+def files_of(work, names):
+    """[(relative path, bytes)] of the files made for these tilt series that may be moved away: the
+    reconstruction (with its even/odd halves, ctf volume and PNG), every denoised_*/ and segmented*/ copy and the
+    cryoCARE halves. Never raw data, warp_frameseries/, tilt-series processing or trained models."""
+    # <ts>_<apix>Apx then . or _ (TS_1_ts_01 must not catch TS_1_ts_010)
+    pat = re.compile(r'^(%s)_\d+\.\d+Apx[._]' % '|'.join(re.escape(n) for n in names)) if names else None
+    out = []
+    dirs = [RECON] + [os.path.join(RECON, s) for s in ('even', 'odd', 'ctf')]
+    try:
+        top = sorted(os.listdir(work))
+    except OSError:
+        top = []
+    dirs += [n for n in top if (n.startswith('denoised_') or n.startswith('segmented'))
+             and os.path.isdir(os.path.join(work, n))]
+    dirs += [os.path.join('cryocare_halves', s) for s in ('even', 'odd')]
+    for rel in dirs:
+        d = os.path.join(work, rel)
+        try:
+            fs = sorted(os.listdir(d))
+        except OSError:
+            continue
+        for f in fs:
+            fp = os.path.join(d, f)
+            if pat and os.path.isfile(fp) and pat.match(f):
+                out.append((os.path.join(rel, f), os.path.getsize(fp)))
+    return out
+
+
+def folder_items(work, folder):
+    """[(relative path, bytes)] to move when a whole denoised_*/ version is put away (with its intermediate
+    files, e.g. cryocare_halves/ for denoised_cryocare_icecream/)."""
+    if not folder.startswith('denoised_') or '/' in folder or folder in ('.', '..'):
+        raise ValueError('only a denoised_*/ folder of the project can be put away, not %r' % folder)
+    out = []
+    for rel in [folder] + EXTRAS.get(folder, []):
+        p = os.path.join(work, rel)
+        if os.path.isdir(p):
+            out.append((rel, _size(p)))
+    return out
+
+
+def gb(items):
+    return sum(b for _, b in items) / 1e9
+
+
+def move_away(work, items):
+    """Move these (relative paths) to <work>/_excluded/<same path>. Returns the number moved. Logged in
+    <work>/_excluded/MOVED.txt."""
+    root = os.path.join(work, EXCLUDED)
+    n = 0
+    with_log = []
+    for rel, _ in items:
+        rel = os.path.normpath(rel)
+        if rel.startswith('..') or os.path.isabs(rel) or rel.split(os.sep)[0] in (
+                EXCLUDED, 'warp_frameseries', 'raw_frames', 'mdoc_clean', 'gain', 'tomostar'):
+            raise ValueError('refusing to move %s' % rel)
+        src, dst = os.path.join(work, rel), os.path.join(root, rel)
+        if not os.path.exists(src):
+            continue
+        if os.path.exists(dst):
+            dst = dst + '.' + time.strftime('%Y%m%d_%H%M%S')
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        shutil.move(src, dst)
+        with_log.append('%s  moved  %s -> %s' % (time.strftime('%F %T'), rel, os.path.relpath(dst, work)))
+        n += 1
+    if with_log:
+        with open(os.path.join(root, 'MOVED.txt'), 'a') as fh:
+            fh.write('\n'.join(with_log) + '\n')
+    return n
+
+
+def excluded_items(work):
+    """[(relative path inside _excluded/, bytes)] of what was moved away (MOVED.txt not counted)."""
+    root = os.path.join(work, EXCLUDED)
+    out = []
+    for d, ds, fs in os.walk(root):
+        for f in fs:
+            fp = os.path.join(d, f)
+            rel = os.path.relpath(fp, root)
+            if rel != 'MOVED.txt' and os.path.isfile(fp):
+                out.append((rel, os.path.getsize(fp)))
+    return out
+
+
+def put_back(work):
+    """Move everything in <work>/_excluded/ back where it was (a file that exists there again is left in
+    _excluded/). Returns (moved, left)."""
+    root = os.path.join(work, EXCLUDED)
+    moved, left = 0, []
+    log = []
+    for rel, _ in excluded_items(work):
+        dst = os.path.join(work, rel)
+        if os.path.exists(dst):
+            left.append(rel)
+            continue
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        shutil.move(os.path.join(root, rel), dst)
+        log.append('%s  put back  %s' % (time.strftime('%F %T'), rel))
+        moved += 1
+    for d, ds, fs in sorted(os.walk(root), key=lambda x: -len(x[0])):     # empty folders left behind
+        if d != root and not os.listdir(d):
+            os.rmdir(d)
+    if log:
+        with open(os.path.join(root, 'MOVED.txt'), 'a') as fh:
+            fh.write('\n'.join(log) + '\n')
+    return moved, left

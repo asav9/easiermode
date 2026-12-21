@@ -135,14 +135,20 @@ def post_settings(cfg, denoise=None, segment=None, method=None, ts=None):
     apix = float((cfg.get('recon') or {}).get('tomo_apix', 10.0))
     if isinstance(ts, str):
         ts = [ts]
+    raw_dir = os.path.join('warp_tiltseries', 'reconstruction')
+    skipped = []
+    if not ts:          # tilt series marked "exclude" in the Tomograms tab (tomogram_choice.txt) are skipped
+        from . import tomoview
+        skipped = tomoview.excluded(work)
+        if skipped:
+            ts = [n for n, _ in tomoview.tomograms(work, raw_dir) if n not in skipped] or ['(none kept)']
     patterns = ['%s_%.2fApx.mrc' % (x, apix) for x in (ts or ['*'])]
     gpus = (cfg.get('compute') or {}).get('gpus')
-    raw_dir = os.path.join('warp_tiltseries', 'reconstruction')
     d['asked_output'] = d['output']
     if not d['overwrite']:
         d['output'] = fresh_output(work, d['output'], raw_dir, patterns)
     return {'work': work, 'denoise': d, 'segment': g, 'patterns': patterns, 'gpus': gpus,
-            'raw_dir': os.path.join('warp_tiltseries', 'reconstruction')}
+            'raw_dir': raw_dir, 'skipped': skipped}
 
 
 def _gpu_arg(gpus):
@@ -239,6 +245,10 @@ def plan(cfg, log, denoise=None, segment=None, after_recon=False, gpu_check=True
     gpus = p['gpu_list'] or [0]
     log('After reconstruction (optional stages, switch in easiermode.yaml or with --denoise/--segment):')
     log('    [validate  RUN ] easiermode validate --apply   (light; writes %s/validation/)' % work)
+    if p.get('skipped'):
+        log('    (skipped: %d tilt series marked "exclude" in %s: %s)' % (
+            len(p['skipped']), os.path.join(work, 'tomogram_choice.txt'),
+            ', '.join(p['skipped'][:6]) + (' ...' if len(p['skipped']) > 6 else '')))
     d = p['denoise']
     if is_cc:
         m = d['method']

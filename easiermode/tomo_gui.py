@@ -1,0 +1,448 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Van Andel Institute. Free software under the GNU GPL v3 or later: see LICENSE and NOTICE.md.
+"""The Tomograms tab of easiermode gui (see tomoview.py for what it reads, writes and moves).
+
+A grid of central slices of one project's tomograms (reconstruction or a denoised_*/ version) with the validation
+numbers, a keep/exclude box per tilt series (saved at once in <work>/tomogram_choice.txt), a large view (XY with a
+Z slider, XZ, open in 3dmod) and a card to move excluded files or a whole denoised version to <work>/_excluded/
+(after showing what and how many GB; "Put everything back" undoes it). Nothing is ever deleted here.
+"""
+
+import base64
+import io
+import os
+import shutil
+import subprocess
+import threading
+
+from . import tomoview as tv
+
+RECENT = os.path.join('~', '.easiermode', 'recent_projects.txt')
+CELL = 220          # thumbnail size (px)
+SORTS = ('name', 'best CTF first', 'thinnest first', 'excluded first')
+
+
+def recent_projects():
+    """Project folders used before (newest first), from ~/.easiermode/recent_projects.txt."""
+    try:
+        lines = open(os.path.expanduser(RECENT)).read().splitlines()
+    except OSError:
+        return []
+    return [l.strip() for l in lines if l.strip()]
+
+
+def add_recent(work):
+    work = os.path.abspath(os.path.expanduser(work or ''))
+    if not work or not os.path.isfile(os.path.join(work, 'easiermode.yaml')):
+        return
+    old = [p for p in recent_projects() if p != work]
+    p = os.path.expanduser(RECENT)
+    try:
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, 'w') as fh:
+            fh.write('\n'.join([work] + old[:19]) + '\n')
+    except OSError:
+        pass
+
+
+def sort_key(how, metrics, choice):
+    def num(row, key, default):
+        try:
+            return float(row.get(key) or default)
+        except (TypeError, ValueError):
+            return default
+
+    def key(item):
+        ts = item[0]
+        row = metrics.get(ts) or {}
+        if how == SORTS[1]:
+            return (num(row, 'ts_ctf_res', 1e9), ts)
+        if how == SORTS[2]:
+            return (num(row, 'thickness_A', 1e9), ts)
+        if how == SORTS[3]:
+            return (choice.get(ts) != 'exclude', ts)
+        return ts
+    return key
+
+
+def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
+    """Add the tab. work_var: the Project/Post working folder (the start value). Returns on_show()."""
+    body = page('Tomograms')
+    SMALL, BOLD = (FAM, 9), (FAM, 10, 'bold')
+    GRAY, RED, GREEN = '#6b7280', '#c62828', '#1a7f37'
+    st = {'work': '', 'items': [], 'metrics': {}, 'choice': {}, 'cells': {}, 'imgs': {}, 'gen': 0, 'shown': ''}
+
+    # -- card: project and what to show --
+    _, c0 = card(body, 'Project')
+    c0.columnconfigure(1, weight=1)
+    wvar = tk.StringVar(value='')
+    ttk.Label(c0, text='Working folder').grid(row=0, column=0, sticky='w', padx=(0, 10))
+    wbox = ttk.Combobox(c0, textvariable=wvar)
+    wbox.grid(row=0, column=1, sticky='we')
+
+    def browse():
+        d = filedialog.askdirectory(initialdir=wvar.get() or os.path.expanduser('~'))
+        if d:
+            wvar.set(d)
+            load()
+    ttk.Button(c0, text='Browse...', command=browse).grid(row=0, column=2, padx=(6, 0))
+    ttk.Button(c0, text='Open', command=lambda: load()).grid(row=0, column=3, padx=(6, 0))
+    wbox.bind('<<ComboboxSelected>>', lambda e: load())
+    wbox.bind('<Return>', lambda e: load())
+    row2 = ttk.Frame(c0)
+    row2.grid(row=1, column=0, columnspan=4, sticky='we', pady=(6, 0))
+    ttk.Label(row2, text='Show').pack(side='left')
+    svar = tk.StringVar(value='reconstruction')
+    sbox = ttk.Combobox(row2, textvariable=svar, state='readonly', width=30)
+    sbox.pack(side='left', padx=(6, 16))
+    sbox.bind('<<ComboboxSelected>>', lambda e: show())
+    ttk.Label(row2, text='Sort').pack(side='left')
+    ovar = tk.StringVar(value=SORTS[0])
+    obox = ttk.Combobox(row2, textvariable=ovar, values=SORTS, state='readonly', width=16)
+    obox.pack(side='left', padx=(6, 16))
+    obox.bind('<<ComboboxSelected>>', lambda e: show())
+    ttk.Button(row2, text='Exclude the flagged ones', command=lambda: exclude_flagged()).pack(side='left')
+    count = tk.StringVar(value='')
+    tk.Label(row2, textvariable=count, font=BOLD, fg='#2f55d4', bg='white').pack(side='right')
+    tk.Label(c0, text='Click a picture for a large view. Unticked = excluded: easiermode post skips it (saved at once '
+                      'in <working folder>/tomogram_choice.txt). Nothing is deleted here.',
+             font=SMALL, fg=GRAY, bg='white', justify='left').grid(row=2, column=0, columnspan=4, sticky='w',
+                                                                  pady=(4, 0))
+
+    # -- card: the grid (scrolls) --
+    _, cg = card(body, 'Tomograms', expand=True)
+    canvas = tk.Canvas(cg, bg='white', highlightthickness=0)
+    sb = ttk.Scrollbar(cg, orient='vertical', command=canvas.yview)
+    canvas.configure(yscrollcommand=sb.set)
+    sb.pack(side='right', fill='y')
+    canvas.pack(side='left', fill='both', expand=True)
+    grid = tk.Frame(canvas, bg='white')
+    canvas.create_window((0, 0), window=grid, anchor='nw')
+    grid.bind('<Configure>', lambda e: canvas.configure(scrollregion=canvas.bbox('all')))
+    msg = tk.StringVar(value='')
+    tk.Label(grid, textvariable=msg, font=(FAM, 10), fg=GRAY, bg='white').grid(row=0, column=0, sticky='w')
+
+    def wheel(e):
+        canvas.yview_scroll(-1 if (getattr(e, 'num', 0) == 4 or getattr(e, 'delta', 0) > 0) else 1, 'units')
+    for w in (canvas, grid):
+        w.bind('<Button-4>', wheel)
+        w.bind('<Button-5>', wheel)
+        w.bind('<MouseWheel>', wheel)
+
+    # -- card: tidy up --
+    _, ct = card(body, 'Tidy up (moves files to <working folder>/_excluded/; "Put everything back" undoes it)')
+    ct.columnconfigure(1, weight=1)
+    ex_text = tk.StringVar(value='')
+    ver_text = tk.StringVar(value='')
+    back_text = tk.StringVar(value='')
+    ex_btn = ttk.Button(ct, text='Move the files of the excluded tilt series', command=lambda: move_excluded())
+    ex_btn.grid(row=0, column=0, sticky='w', pady=2)
+    tk.Label(ct, textvariable=ex_text, font=SMALL, fg=GRAY, bg='white', anchor='w').grid(row=0, column=1,
+                                                                                         columnspan=2, sticky='w',
+                                                                                         padx=8)
+    vrow = ttk.Frame(ct)
+    vrow.grid(row=1, column=0, sticky='w', pady=2)
+    vvar = tk.StringVar(value='')
+    vbox = ttk.Combobox(vrow, textvariable=vvar, state='readonly', width=30)
+    vbox.pack(side='left')
+    vbox.bind('<<ComboboxSelected>>', lambda e: version_size())
+    ver_btn = ttk.Button(vrow, text='Move this version away', command=lambda: move_version())
+    ver_btn.pack(side='left', padx=(6, 0))
+    tk.Label(ct, textvariable=ver_text, font=SMALL, fg=GRAY, bg='white', anchor='w').grid(row=1, column=1,
+                                                                                          sticky='w', padx=8)
+    back_btn = ttk.Button(ct, text='Put everything back', command=lambda: put_back())
+    back_btn.grid(row=2, column=0, sticky='w', pady=2)
+    tk.Label(ct, textvariable=back_text, font=SMALL, fg=GRAY, bg='white', anchor='w', justify='left',
+             wraplength=700).grid(row=2, column=1, sticky='w', padx=8)
+
+    # ---------------- loading ----------------
+    def photo(im):
+        buf = io.BytesIO()
+        im.save(buf, 'PNG')
+        return tk.PhotoImage(data=base64.b64encode(buf.getvalue()))
+
+    def load(*a):
+        w = os.path.abspath(os.path.expanduser(wvar.get().strip())) if wvar.get().strip() else ''
+        st['work'] = w
+        if not w or not os.path.isdir(w):
+            set_message('Give the working folder of a project (the one with easiermode.yaml).')
+            return
+        add_recent(w)
+        wbox['values'] = recent_projects()
+        srcs = tv.sources(w)
+        sbox['values'] = [s for s, _ in srcs]
+        if svar.get() not in sbox['values']:
+            svar.set(srcs[0][0] if srcs else '')
+        st['metrics'] = tv.metrics(w)
+        st['choice'] = tv.read_choice(w)
+        vbox['values'] = [s for s, _ in srcs if s.startswith('denoised_')]
+        if vvar.get() not in vbox['values']:
+            vvar.set('')
+        show()
+        tidy_text()
+
+    def set_message(text):
+        for c in list(st['cells'].values()):
+            c['frame'].destroy()
+        st['cells'] = {}
+        msg.set(text)
+        count.set('')
+
+    def show(*a):
+        w = st['work']
+        rel = dict(tv.sources(w)).get(svar.get()) if w else None
+        if not rel:
+            set_message('No tomograms in this folder yet (warp_tiltseries/reconstruction/ is empty).')
+            return
+        st['gen'] += 1
+        gen = st['gen']
+        items = sorted(tv.tomograms(w, rel), key=sort_key(ovar.get(), st['metrics'], st['choice']))
+        st['items'], st['rel'] = items, rel
+        for c in list(st['cells'].values()):
+            c['frame'].destroy()
+        st['cells'], st['imgs'] = {}, {}
+        msg.set('')
+        ncol = max(1, (canvas.winfo_width() or 1000) // (CELL + 24))
+        for i, (ts, path) in enumerate(items):
+            f = tk.Frame(grid, bg='white', highlightthickness=3)
+            f.grid(row=1 + i // ncol, column=i % ncol, padx=4, pady=4, sticky='n')
+            pic = tk.Label(f, text='...', width=CELL // 8, height=CELL // 18, bg='#eef0f3', cursor='hand2')
+            pic.pack()
+            pic.bind('<Button-1>', lambda e, ts=ts: large(ts))
+            tk.Label(f, text=ts, font=BOLD, bg='white').pack(anchor='w', padx=4)
+            tk.Label(f, text=tv.metric_text(st['metrics'].get(ts)), font=SMALL, fg=GRAY, bg='white',
+                     wraplength=CELL, justify='left').pack(anchor='w', padx=4)
+            keep = tk.BooleanVar(value=st['choice'].get(ts) != 'exclude')
+            ttk.Checkbutton(f, text='keep', variable=keep, command=lambda ts=ts: toggled(ts)).pack(anchor='w',
+                                                                                                  padx=4)
+            for wdg in (f, pic):
+                wdg.bind('<Button-4>', wheel)
+                wdg.bind('<Button-5>', wheel)
+            st['cells'][ts] = {'frame': f, 'pic': pic, 'keep': keep}
+            paint(ts)
+        counts()
+        canvas.yview_moveto(0)
+
+        def make():                                         # thumbnails in the background, shown as they come
+            for ts, path in items:
+                if gen != st['gen']:
+                    return
+                try:
+                    p = tv.thumbnail(w, rel, ts, path, size=CELL)
+                except Exception as e:                      # a broken file: say so on its card
+                    root.after(0, lambda ts=ts, e=e: st['cells'].get(ts) and st['cells'][ts]['pic'].config(
+                        text='cannot read:\n%s' % str(e)[:60]))
+                    continue
+                root.after(0, put_thumb, gen, ts, p)
+        threading.Thread(target=make, daemon=True).start()
+
+    def put_thumb(gen, ts, p):
+        if gen != st['gen'] or ts not in st['cells']:
+            return
+        img = tk.PhotoImage(file=p)
+        st['imgs'][ts] = img
+        st['cells'][ts]['pic'].config(image=img, text='', width=img.width(), height=img.height())
+
+    def paint(ts):
+        c = st['cells'].get(ts)
+        if c:
+            ex = not c['keep'].get()
+            c['frame'].config(highlightbackground=RED if ex else 'white', highlightcolor=RED if ex else 'white')
+
+    def counts():
+        names = [ts for ts, _ in st['items']]
+        n_ex = sum(1 for ts in names if st['choice'].get(ts) == 'exclude')
+        count.set('%d tomograms: %d keep, %d excluded' % (len(names), len(names) - n_ex, n_ex))
+
+    def save():
+        try:
+            tv.write_choice(st['work'], st['choice'])
+        except OSError as e:
+            messagebox.showerror('Not saved', 'Cannot write %s: %s' % (os.path.join(st['work'], tv.CHOICE), e))
+        counts()
+        tidy_text()
+
+    def toggled(ts):
+        st['choice'][ts] = 'keep' if st['cells'][ts]['keep'].get() else 'exclude'
+        paint(ts)
+        save()
+
+    def set_keep(ts, keep):
+        st['choice'][ts] = 'keep' if keep else 'exclude'
+        if ts in st['cells']:
+            st['cells'][ts]['keep'].set(keep)
+            paint(ts)
+        save()
+
+    def exclude_flagged():
+        flagged = [ts for ts, _ in st['items'] if (st['metrics'].get(ts) or {}).get('flags')]
+        if not flagged:
+            messagebox.showinfo('Nothing flagged', 'The validation report flags none of these tomograms.')
+            return
+        if messagebox.askokcancel('Exclude flagged?', 'Exclude the %d tilt series the validation report flags?\n\n'
+                                  '%s' % (len(flagged), '\n'.join(
+                                      '%s  (%s)' % (ts, st['metrics'][ts]['flags']) for ts in flagged[:20]))):
+            for ts in flagged:
+                set_keep(ts, False)
+
+    # ---------------- large view ----------------
+    def large(ts):
+        names = [t for t, _ in st['items']]
+        path = dict(st['items']).get(ts)
+        if not path:
+            return
+        top = tk.Toplevel(root)
+        top.title('%s  (%s)' % (ts, svar.get()))
+        top.configure(bg='white')
+        nz = tv.shape(path)[0]
+        hdr = tk.Frame(top, bg='white')
+        hdr.pack(fill='x', padx=10, pady=6)
+        tk.Label(hdr, text=ts, font=(FAM, 12, 'bold'), bg='white').pack(side='left')
+        tk.Label(hdr, text='  ' + tv.metric_text(st['metrics'].get(ts)), font=SMALL, fg=GRAY, bg='white').pack(
+            side='left')
+        keep = tk.BooleanVar(value=st['choice'].get(ts) != 'exclude')
+        ttk.Checkbutton(hdr, text='keep', variable=keep, command=lambda: set_keep(ts, keep.get())).pack(
+            side='right')
+        main = tk.Frame(top, bg='white')                 # XY (with Z) on the left, XZ and the buttons right
+        main.pack(fill='both', padx=10)
+        left = tk.Frame(main, bg='white')
+        left.pack(side='left', anchor='n')
+        right = tk.Frame(main, bg='white')
+        right.pack(side='left', anchor='n', padx=(12, 0))
+        xy_lab = tk.Label(left, bg='black')
+        xy_lab.pack()
+        zvar = tk.IntVar(value=nz // 2)
+        ztxt = tk.StringVar(value='')
+        zrow = tk.Frame(left, bg='white')
+        zrow.pack(fill='x')
+        tk.Label(zrow, text='Z', bg='white').pack(side='left')
+        scale = ttk.Scale(zrow, from_=0, to=nz - 1, orient='horizontal')
+        scale.set(nz // 2)
+        scale.pack(side='left', fill='x', expand=True, padx=6)
+        tk.Label(zrow, textvariable=ztxt, width=12, bg='white').pack(side='left')
+        tk.Label(right, text='XZ (through the middle of Y; Z up)', font=SMALL, fg=GRAY, bg='white').pack(
+            anchor='w')
+        xz_lab = tk.Label(right, bg='black')
+        xz_lab.pack(anchor='w')
+        refs = {'job': None}
+
+        def draw():
+            refs['job'] = None
+            z = int(float(scale.get()))
+            zvar.set(z)
+            ztxt.set('%d / %d' % (z + 1, nz))
+            refs['xy'] = photo(tv.xy(path, z, size=620))
+            xy_lab.config(image=refs['xy'])
+
+        def later():
+            if refs['job']:
+                top.after_cancel(refs['job'])
+            refs['job'] = top.after(120, draw)
+        scale.config(command=lambda v: later())
+        draw()
+        refs['xz'] = photo(tv.xz(path, size=520))
+        xz_lab.config(image=refs['xz'])
+        tk.Label(right, text='Z slider: scroll through the XY slices. Keys: Left / Right = previous / next '
+                             'tomogram, Esc = close.', font=SMALL, fg=GRAY, bg='white', wraplength=500,
+                 justify='left').pack(anchor='w', pady=(10, 0))
+        bar = tk.Frame(right, bg='white')
+        bar.pack(fill='x', pady=8)
+
+        def go(step):
+            i = names.index(ts) + step
+            if 0 <= i < len(names):
+                top.destroy()
+                large(names[i])
+        ttk.Button(bar, text='< Previous', command=lambda: go(-1)).pack(side='left')
+        ttk.Button(bar, text='Next >', command=lambda: go(1)).pack(side='left', padx=6)
+        imod = shutil.which('3dmod')
+        b = ttk.Button(bar, text='Open in 3dmod', command=lambda: subprocess.Popen(
+            [imod, path], start_new_session=True, stdin=subprocess.DEVNULL))
+        b.pack(side='left', padx=6)
+        if not imod:
+            b.config(state='disabled')
+            tk.Label(right, text='(3dmod not found: load IMOD first)', font=SMALL, fg=GRAY, bg='white').pack(
+                anchor='w')
+        ttk.Button(bar, text='Close', command=top.destroy).pack(side='left', padx=6)
+        top.bind('<Left>', lambda e: go(-1))
+        top.bind('<Right>', lambda e: go(1))
+        top.bind('<Escape>', lambda e: top.destroy())
+
+    # ---------------- tidy up ----------------
+    def tidy_text():
+        w = st['work']
+        if not w:
+            return
+        ex = tv.excluded(w)
+        items = tv.files_of(w, ex) if ex else []
+        ex_text.set('%d excluded tilt series: %d files, %.1f GB (reconstruction with its halves, denoised and '
+                    'segmented copies)' % (len(ex), len(items), tv.gb(items)) if ex else 'no tilt series excluded')
+        ex_btn.config(state='normal' if items else 'disabled')
+        version_size()
+        back = tv.excluded_items(w)
+        back_text.set('%s/_excluded/ holds %d files, %.1f GB. Delete it by hand when you are sure.' % (
+            w, len(back), tv.gb(back)) if back else 'nothing moved away')
+        back_btn.config(state='normal' if back else 'disabled')
+
+    def version_size(*a):
+        v = vvar.get()
+        if not v or not st['work']:
+            ver_text.set('pick a denoised version (e.g. the one you compared and do not need)')
+            ver_btn.config(state='disabled')
+            return
+        items = tv.folder_items(st['work'], v)
+        ver_text.set('%s: %.1f GB' % (' + '.join(r + '/' for r, _ in items), tv.gb(items)))
+        ver_btn.config(state='normal')
+
+    def confirm_move(title, items, extra=''):
+        lines = '\n'.join('  ' + r for r, _ in items[:12]) + ('\n  ... (%d more)' % (len(items) - 12)
+                                                              if len(items) > 12 else '')
+        return messagebox.askokcancel(title, 'Move %d item(s), %.1f GB, to\n%s/_excluded/ (same folders inside):\n\n'
+                                      '%s\n\n%sNothing is deleted: "Put everything back" undoes it.' % (
+                                          len(items), tv.gb(items), st['work'], lines, extra))
+
+    def move_excluded():
+        ex = tv.excluded(st['work'])
+        items = tv.files_of(st['work'], ex)
+        if not items or not confirm_move('Move the excluded tilt series?', items,
+                                         'Note: a later "easiermode run" makes missing tomograms again; take these '
+                                         'tilt series out of the keep list (Project tab) if you never want them.\n\n'):
+            return
+        n = tv.move_away(st['work'], items)
+        messagebox.showinfo('Moved', 'Moved %d files to %s/_excluded/.' % (n, st['work']))
+        load()
+
+    def move_version():
+        v = vvar.get()
+        items = tv.folder_items(st['work'], v)
+        if not items or not confirm_move('Move %s away?' % v, items):
+            return
+        n = tv.move_away(st['work'], items)
+        messagebox.showinfo('Moved', 'Moved %d folder(s) to %s/_excluded/.' % (n, st['work']))
+        vvar.set('')
+        load()
+
+    def put_back():
+        back = tv.excluded_items(st['work'])
+        if not back or not messagebox.askokcancel('Put everything back?', 'Move the %d files (%.1f GB) in '
+                                                  '%s/_excluded/ back where they were?' % (
+                                                      len(back), tv.gb(back), st['work'])):
+            return
+        moved, left = tv.put_back(st['work'])
+        messagebox.showinfo('Put back', 'Put back %d files.%s' % (moved, (
+            ' %d were left in _excluded/ because a file of the same name exists again: %s' % (
+                len(left), ', '.join(left[:5]))) if left else ''))
+        load()
+
+    def on_show():
+        """Called when the tab is opened: start from the Project/Post working folder."""
+        w = work_var.get().strip()
+        add_recent(w)
+        wbox['values'] = recent_projects()
+        if not wvar.get().strip() and (w or wbox['values']):
+            wvar.set(w or wbox['values'][0])
+        if wvar.get().strip() != st['shown']:
+            st['shown'] = wvar.get().strip()
+            root.after(50, load)
+    tidy_text()
+    return on_show
