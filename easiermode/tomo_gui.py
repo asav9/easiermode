@@ -4,7 +4,8 @@
 
 A grid of central slices of one project's tomograms (reconstruction or a denoised_*/ version) with the validation
 numbers, a keep/exclude box per tilt series (saved at once in <work>/tomogram_choice.txt), a large view (XY with a
-Z slider, XZ, open in 3dmod; "Compare with" shows a second version side by side at the same Z), a line "also:"
+Z slider, XZ, open in 3dmod; "Compare with" shows a second version side by side at the same Z; "Save GIF..."
+writes a GIF through Z to <work>/gifs/), a line "also:"
 per tomogram naming its other versions, and a card to move excluded files or a whole denoised version to
 <work>/_excluded/ (after showing what and how many GB; "Put everything back" undoes it). Nothing is ever deleted here.
 """
@@ -309,6 +310,23 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
                 set_keep(ts, False)
 
     # ---------------- large view ----------------
+    def gray_photo(im):
+        """Tk picture of a grayscale PIL image (PGM: much faster than PNG)."""
+        if im.mode != 'L':
+            im = im.convert('L')
+        return tk.PhotoImage(data=b'P5 %d %d 255\n' % im.size + im.tobytes(), format='PPM')
+
+    def cached_stack(path, size):
+        """tv.stack(), the last 4 kept in memory (about 80 MB each), so Previous/Next and Compare are quick."""
+        key = (path, size, os.path.getmtime(path))
+        cache = st.setdefault('stacks', {})
+        if key not in cache:
+            vol = tv.stack(path, size)
+            while len(cache) >= 4:
+                cache.pop(next(iter(cache)))
+            cache[key] = vol
+        return cache[key]
+
     def large(ts, z0=None):
         names = [t for t, _ in st['items']]
         path = dict(st['items']).get(ts)
@@ -382,7 +400,7 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
                 anchor='w')
             xz_labs.append(tk.Label(right, bg='black'))
             xz_labs[-1].pack(anchor='w')
-        refs = {'job': None}
+        refs = {'job': None, 'vols': {}}
 
         def draw():
             refs['job'] = None
@@ -390,15 +408,40 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
             zvar.set(z)
             ztxt.set('%d / %d' % (z + 1, nz))
             for i, (lab, p, n) in enumerate(panels):
-                refs['xy%d' % i] = photo(tv.xy(p, tv.z_in(z, nz, n), size=xy_size))
+                vol = refs['vols'].get(i)
+                im = tv.stack_image(vol, tv.z_in(z, nz, n), xy_size) if vol is not None else \
+                    tv.xy(p, tv.z_in(z, nz, n), size=xy_size)
+                refs['xy%d' % i] = gray_photo(im)
                 xy_labs[i].config(image=refs['xy%d' % i])
 
         def later():
+            if len(refs['vols']) == len(panels):           # in memory: draw at once (under 10 ms)
+                if not refs['job']:
+                    refs['job'] = top.after_idle(draw)
+                return
             if refs['job']:
                 top.after_cancel(refs['job'])
             refs['job'] = top.after(120, draw)
         scale.config(command=lambda v: later())
         draw()
+
+        def preload():                                   # read the tomograms once, then the slider is smooth
+            for i, (lab, p, n) in enumerate(panels):
+                try:
+                    vol = cached_stack(p, xy_size)
+                except Exception:
+                    return
+                root.after(0, got, i, vol)
+
+        def got(i, vol):
+            if top.winfo_exists():
+                refs['vols'][i] = vol
+                if len(refs['vols']) == len(panels):
+                    ztxt.set(ztxt.get())
+                    smooth.set('')
+        smooth = tk.StringVar(value='reading the tomogram%s for smooth scrolling...' % ('s' if cmp_lab else ''))
+        tk.Label(left, textvariable=smooth, font=SMALL, fg=GRAY, bg='white').pack(anchor='w')
+        threading.Thread(target=preload, daemon=True).start()
         for i, (lab, p, n) in enumerate(panels):         # XZ as wide as the XY picture (side by side) or 520 px
             size = refs['xy%d' % i].width() if cmp_lab else 520
             refs['xz%d' % i] = photo(tv.xz(p, size=size))
@@ -425,10 +468,107 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
             b.config(state='disabled')
             tk.Label(right, text='(3dmod not found: load IMOD first)', font=SMALL, fg=GRAY, bg='white').pack(
                 anchor='w')
+        ttk.Button(bar, text='Save GIF...', command=lambda: gif_dialog(top, ts, panels, nz, xy_size,
+                                                                   zvar.get())).pack(side='left', padx=6)
         ttk.Button(bar, text='Close', command=top.destroy).pack(side='left', padx=6)
         top.bind('<Left>', lambda e: go(-1))
         top.bind('<Right>', lambda e: go(1))
         top.bind('<Escape>', lambda e: top.destroy())
+
+    def gif_dialog(parent, ts, panels, nz, xy_size, z_now):
+        """Small window: Z range, every n-th slice, size, speed, file; makes the GIF in the background."""
+        d = tk.Toplevel(parent)
+        d.title('Save GIF: %s' % ts)
+        d.configure(bg='white')
+        d.transient(parent)
+        f = tk.Frame(d, bg='white')
+        f.pack(padx=14, pady=10, fill='x')
+        names = [lab for lab, _, _ in panels]
+        tk.Label(f, text='%s: %s' % (ts, ' vs '.join(names)), font=BOLD, bg='white').grid(
+            row=0, column=0, columnspan=4, sticky='w', pady=(0, 8))
+        v = {k: tk.StringVar(value=str(x)) for k, x in (
+            ('from', max(1, z_now + 1 - 100)), ('to', min(nz, z_now + 1 + 100)), ('step', 4), ('size', 400),
+            ('ms', 80))}
+        both = tk.BooleanVar(value=True)
+        rows = (('Z from', 'from', 'slice number, 1 = bottom'), ('Z to', 'to', 'of %d slices' % nz),
+                ('Every', 'step', 'n-th slice (more = fewer frames, smaller file)'),
+                ('Height (px)', 'size', 'of each picture'), ('Frame time (ms)', 'ms', '80 ms = 12 frames per second'))
+        for i, (lab, k, hint) in enumerate(rows, 1):
+            tk.Label(f, text=lab, bg='white').grid(row=i, column=0, sticky='w')
+            ttk.Entry(f, textvariable=v[k], width=8).grid(row=i, column=1, sticky='w', padx=6, pady=1)
+            tk.Label(f, text=hint, font=SMALL, fg=GRAY, bg='white').grid(row=i, column=2, sticky='w')
+        ttk.Checkbutton(f, text='back and forth (up, then down again)', variable=both).grid(
+            row=6, column=0, columnspan=3, sticky='w', pady=(4, 0))
+        shapes = [tv.shape(p) for _, p, _ in panels]
+        tag = '_vs_'.join(names)
+        path = tk.StringVar(value=os.path.join(st['work'], 'gifs', '%s_%s.gif' % (ts, tag)))
+        tk.Label(f, text='Save as', bg='white').grid(row=7, column=0, sticky='w', pady=(8, 0))
+        ttk.Entry(f, textvariable=path, width=70).grid(row=7, column=1, columnspan=2, sticky='we', padx=6,
+                                                      pady=(8, 0))
+
+        def pick():
+            q = filedialog.asksaveasfilename(parent=d, defaultextension='.gif', filetypes=[('GIF', '*.gif')],
+                                             initialdir=os.path.dirname(path.get()),
+                                             initialfile=os.path.basename(path.get()))
+            if q:
+                path.set(q)
+        ttk.Button(f, text='Browse...', command=pick).grid(row=7, column=3, pady=(8, 0))
+        info = tk.StringVar(value='')
+        tk.Label(f, textvariable=info, font=SMALL, fg='#2f55d4', bg='white', justify='left').grid(
+            row=8, column=0, columnspan=4, sticky='w', pady=(8, 0))
+
+        def numbers():
+            z0, z1, step, size, ms = (int(float(v[k].get())) for k in ('from', 'to', 'step', 'size', 'ms'))
+            if not (1 <= min(z0, z1) and max(z0, z1) <= nz and step >= 1 and 50 <= size <= 1200 and ms >= 20):
+                raise ValueError
+            n = len(range(min(z0, z1), max(z0, z1) + 1, step))
+            n = 2 * n - 2 if both.get() and n > 2 else n
+            return z0 - 1, z1 - 1, step, size, ms, n
+
+        def estimate(*a):
+            try:
+                z0, z1, step, size, ms, n = numbers()
+                info.set('%d frames, %.1f s per loop, about %.0f MB' % (n, n * ms / 1000.0,
+                                                                      tv.gif_mb(shapes, size, n)))
+            except ValueError:
+                info.set('Z from/to: 1 to %d; every >= 1; height 50-1200; frame time >= 20 ms' % nz)
+        for k in v:
+            v[k].trace_add('write', estimate)
+        both.trace_add('write', estimate)
+        estimate()
+        bar = tk.Frame(d, bg='white')
+        bar.pack(fill='x', padx=14, pady=(0, 12))
+
+        def make():
+            try:
+                z0, z1, step, size, ms, n = numbers()
+            except ValueError:
+                return
+            out = path.get().strip()
+            if not out.lower().endswith('.gif'):
+                out += '.gif'
+            if os.path.exists(out) and not messagebox.askyesno('Replace?', '%s exists. Replace it?' % out, parent=d):
+                return
+            go.config(state='disabled')
+            info.set('making %d frames...' % n)
+
+            def work():
+                try:
+                    vols = [(cached_stack(p, max(xy_size, size)), n_) for _, p, n_ in panels]
+                    frames = tv.gif_frames(vols, z0, z1, step, size, labels=names, both_ways=both.get())
+                    mb = tv.save_gif(frames, out, ms)
+                    root.after(0, done, 'Saved %s\n(%d frames, %.1f MB)' % (out, len(frames), mb))
+                except Exception as e:
+                    root.after(0, done, 'Not saved: %s' % e)
+            threading.Thread(target=work, daemon=True).start()
+
+        def done(text):
+            if d.winfo_exists():
+                info.set(text)
+                go.config(state='normal')
+        go = ttk.Button(bar, text='Save GIF', command=make)
+        go.pack(side='left')
+        ttk.Button(bar, text='Close', command=d.destroy).pack(side='left', padx=6)
 
     # ---------------- tidy up ----------------
     def tidy_text():

@@ -121,3 +121,28 @@ def test_versions_and_compare_helpers(tmp_path):
     assert tv.other_versions(v, 'TS_2_ts_001', 'denoised_iso') == ['recon']
     assert tv.short('denoised_icecream_destriped') == 'icecream_destriped'
     assert tv.z_in(5, 11, 11) == 5 and tv.z_in(5, 11, 21) == 10 and tv.z_in(10, 11, 1) == 0
+
+
+def test_stack_for_smooth_scrolling(tmp_path):
+    w = _project(tmp_path)
+    p = tv.tomograms(w, tv.RECON)[0][1]                        # 12 x 40 x 30
+    vol = tv.stack(p, size=20)
+    assert vol.dtype == np.uint8 and vol.shape == (12, 20, 15)
+    im = tv.stack_image(vol, 6, size=40)
+    assert im.size == (30, 40) and im.mode == 'L'
+    assert tv.stack_image(vol, 99, size=40).size == (30, 40)  # z past the end: the last slice
+
+
+def test_gif(tmp_path):
+    from PIL import Image
+    w = _project(tmp_path)
+    p = tv.tomograms(w, tv.RECON)[0][1]                        # 12 x 40 x 30
+    vol = tv.stack(p, size=40)
+    frames = tv.gif_frames([(vol, 12), (vol, 12)], 2, 9, step=3, size=40, labels=['a', 'b'], both_ways=True)
+    assert len(frames) == 4                                     # z 2, 5, 8, then 5 again
+    assert frames[0].size == (30 + 6 + 30, 40 + 20)
+    out = os.path.join(w, 'gifs', 'x.gif')
+    assert tv.save_gif(frames, out, ms=50) > 0
+    g = Image.open(out)
+    assert g.n_frames == 4 and not os.path.exists(out + '.part')
+    assert tv.gif_mb([(12, 40, 30)], 40, 10) > 0

@@ -192,6 +192,92 @@ def xz(path, size=700, depth=5):
         return _image(m.data[:, a:b, :].astype('float32').mean(axis=1), size)
 
 
+def stack(path, size, chunk=32):
+    """The whole tomogram as uint8 (z, y, x), binned so its longest side is about `size`, y flipped (as xy()), one
+    contrast for all slices (2-98 % of the central slices). For smooth scrolling: about 80 MB for 400 x 1066 x 758
+    at size 620, read in a few seconds."""
+    import numpy as np
+    import mrcfile
+    with mrcfile.mmap(path, permissive=True, mode='r') as m:
+        d = m.data
+        nz, ny, nx = d.shape
+        b = max(1, -(-max(ny, nx) // max(1, int(size))))     # ceil: never more pixels than needed
+        c = d[max(0, nz // 2 - 4):nz // 2 + 5].astype('float32')
+        lo, hi = np.percentile(c[:, ::4, ::4], (2, 98))
+        if hi <= lo:
+            hi = lo + 1
+        h, w = ny // b, nx // b
+        out = np.empty((nz, h, w), np.uint8)
+        for z0 in range(0, nz, chunk):
+            a = d[z0:z0 + chunk, :h * b, :w * b].astype('float32')
+            if b > 1:
+                a = a.reshape(a.shape[0], h, b, w, b).mean(axis=(2, 4))
+            out[z0:z0 + chunk] = (np.clip((a - lo) / (hi - lo), 0, 1) * 255).astype(np.uint8)[:, ::-1]
+    return out
+
+
+def stack_image(vol, z, size, depth=5):
+    """PIL picture of slice z of a stack() (mean of `depth` slices), longest side = size (as xy())."""
+    from PIL import Image
+    nz = vol.shape[0]
+    z = max(0, min(nz - 1, int(z)))
+    a, b = max(0, z - depth // 2), min(nz, z + depth // 2 + 1)
+    im = Image.fromarray(vol[a:b].mean(axis=0).astype('uint8'))
+    k = float(size) / max(vol.shape[1], vol.shape[2])
+    return im.resize((max(1, int(vol.shape[2] * k)), max(1, int(vol.shape[1] * k))), Image.BILINEAR)
+
+
+def gif_frames(panels, z_from, z_to, step=2, size=400, labels=None, both_ways=False):
+    """Pictures (PIL, mode L) for a GIF through Z. panels: [(stack(), nz of that tomogram)]; z counts in the first
+    one (the others follow at the same height, z_in). Several panels go side by side, 6 px apart; labels: a name
+    over each panel; every frame says its Z."""
+    from PIL import Image, ImageDraw, ImageFont
+    nz0 = panels[0][1]
+    z_from, z_to = max(0, min(z_from, z_to)), min(nz0 - 1, max(z_from, z_to))
+    zs = list(range(z_from, z_to + 1, max(1, int(step))))
+    if both_ways and len(zs) > 2:
+        zs = zs + zs[-2:0:-1]
+    try:
+        font = ImageFont.load_default(size=14)
+    except TypeError:                                    # Pillow < 10.1
+        font = ImageFont.load_default()
+    head, gap = 20, 6
+    frames = []
+    for z in zs:
+        pics = [stack_image(vol, z_in(z, nz0, n), size) for vol, n in panels]
+        w = sum(p.size[0] for p in pics) + gap * (len(pics) - 1)
+        h = max(p.size[1] for p in pics) + head
+        f = Image.new('L', (w, h), 255)
+        d = ImageDraw.Draw(f)
+        x = 0
+        for i, p in enumerate(pics):
+            f.paste(p, (x, head))
+            if labels:
+                d.text((x + 2, 2), labels[i], fill=0, font=font)
+            x += p.size[0] + gap
+        txt = 'Z %d/%d' % (z + 1, nz0)
+        d.text((w - 8 * len(txt) - 4, 2), txt, fill=0, font=font)
+        frames.append(f)
+    return frames
+
+
+def gif_mb(shapes, size, n_frames):
+    """Rough GIF size in MB (noisy tomograms: about 0.7 byte per pixel per frame). shapes: (nz, ny, nx) per panel."""
+    w = sum(size * nx / float(max(ny, nx)) for _, ny, nx in shapes) + 6 * (len(shapes) - 1)
+    h = max(size * ny / float(max(ny, nx)) for _, ny, nx in shapes) + 20
+    return 0.7 * w * h * n_frames / 1e6
+
+
+def save_gif(frames, path, ms=80):
+    """Write the frames as a looping GIF (ms per frame, 64 gray levels); returns the size in MB."""
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    tmp = path + '.part'
+    frames = [f.point(lambda v: (v // 4) * 4 + 2) for f in frames]   # 64 gray levels: a third smaller, same look
+    frames[0].save(tmp, format='GIF', save_all=True, append_images=frames[1:], duration=int(ms), loop=0)
+    os.replace(tmp, path)
+    return os.path.getsize(path) / 1e6
+
+
 def thumb_path(work, rel, ts):
     label = 'reconstruction' if rel == RECON else rel
     return os.path.join(work, THUMBS, label, ts + '.png')

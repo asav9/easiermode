@@ -9,7 +9,7 @@ description = "cryo-ET pipeline helper: raw tilt series -> easymode reconstructi
 requires-python = ">=3.10"
 license = {text = "GPL-3.0-or-later"}
 classifiers = ["License :: OSI Approved :: GNU General Public License v3 or later (GPLv3+)"]
-dependencies = ["pyyaml>=6", "numpy", "scipy", "mrcfile", "tifffile", "imagecodecs", "ncempy"]
+dependencies = ["pyyaml>=6", "numpy", "scipy", "mrcfile", "tifffile", "imagecodecs", "ncempy", "pillow"]
 
 [project.optional-dependencies]
 test = ["pytest>=7"]

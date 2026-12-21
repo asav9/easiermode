@@ -16,6 +16,7 @@ dependencies:
   - tifffile
   - imagecodecs
   - ncempy
+  - pillow                # pictures of the Tomograms tab (thumbnails, large view, GIF)
   - pytest>=7
   - pip
 variables:
