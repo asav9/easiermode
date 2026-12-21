@@ -108,7 +108,7 @@ It ends with `RESULT: easiermode run finished`. Open the tomograms (Step 6) and 
 ### Step 5. Run the whole dataset
 
 Prefer a window to typing? `easiermode gui` asks for the folders and options and writes the commands below for
-you to copy (it changes nothing itself).
+you to copy (it changes nothing itself); its Post tab can also run denoising on finished tomograms.
 
 The same command in a new working folder, without `--keep`, and with the options you want:
 
@@ -256,7 +256,7 @@ Two commands are all most people need:
 |---|---|
 | `run` | everything from the raw data: settings, links, gain, reconstruction, validation, then denoise/segment if asked; run it again after a change and it redoes only what the change needs |
 | `post` | on tomograms that exist: validate, denoise (`--method` iso, ddw, n2n or cryocare), segment |
-| `gui` | a window: fill in the folders, optics, denoise and segmentation, and it writes the `run`/`post` commands to copy; its Progress tab shows how far a project is (runs nothing heavy; needs a desktop, e.g. an Open OnDemand interactive desktop on an HPC; `--work <folder>` opens a project) |
+| `gui` | a window: fill in the folders, optics, denoise and segmentation, and it writes the `run`/`post` commands to copy; its Post tab dry-runs and then runs denoise / segment / destripe on a finished project (after you confirm); its Progress tab shows how far a project is ( needs a desktop, e.g. an Open OnDemand interactive desktop on an HPC; `--work <folder>` opens a project) |
 | `destripe` | remove horizontal bands (slow brightness changes along Y, the same in every Z) from denoised or raw tomograms into `<folder>_destriped/` (CPU) |
 
 The other commands are the parts of `run`; you need them only to do one part by hand.

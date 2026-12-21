@@ -89,3 +89,40 @@ def test_denoised_and_segmented_folders_are_counted(tmp_path):
     assert rows[0] == ('denoise -> denoised_cryocare/', 'done', 'tomograms 4/4', 100)
     assert rows[1] == ('denoise -> denoised_icecream/', 'partial', 'tomograms 3/4', 75)
     assert rows[2][0] == 'segment -> segmented/' and rows[2][3] is None
+
+
+def _post(**k):
+    p = dict(gui.POST_DEFAULTS)
+    p.update(k)
+    return p
+
+
+def test_post_commands(tmp_path):
+    (tmp_path / 'easiermode.yaml').write_text('project: {}\n')
+    w = str(tmp_path)
+    assert gui.post_check(w, _post()) == []
+    assert gui.post_commands(w, _post()) == [
+        'easiermode post --config %s/easiermode.yaml --denoise --method cryocare --no-segment' % w]
+    c = gui.post_commands(w + '/', _post(p_denoise='icecream', p_segment=True, p_destripe=True, p_which='best'))
+    assert c == ['easiermode post --config %s/easiermode.yaml --denoise --method icecream --segment --best 5' % w,
+                 'easiermode destripe --config %s/easiermode.yaml --method icecream' % w]
+    c = gui.post_commands(w, _post(p_denoise='off', p_segment=True, p_which='list', p_ts='TS_1_ts_001 TS_2_*'))
+    assert c == ["easiermode post --config %s/easiermode.yaml --no-denoise --segment --ts TS_1_ts_001 'TS_2_*'" % w]
+
+
+def test_post_check(tmp_path):
+    w = str(tmp_path)
+    assert 'no easiermode.yaml' in ' '.join(gui.post_check(w, _post()))
+    (tmp_path / 'easiermode.yaml').write_text('project: {}\n')
+    assert 'nothing to do' in ' '.join(gui.post_check(w, _post(p_denoise='off')))
+    assert 'destripe' in ' '.join(gui.post_check(w, _post(p_denoise='off', p_segment=True, p_destripe=True)))
+    assert 'whole number' in ' '.join(gui.post_check(w, _post(p_which='best', p_best='0')))
+    assert "'a;rm'" in ' '.join(gui.post_check(w, _post(p_which='list', p_ts='TS_1 a;rm')))
+    assert gui.post_check('relative', _post()) == ['working folder: give the full path']
+
+
+def test_dry_run_result_and_cost_are_read():
+    ok = 'plan\n    cost: GPU [0]; IceCream about 4 min per tomogram\nRESULT: dry-run. Nothing was run.\n'
+    assert gui.dry_run_ok(ok) and gui.cost_lines(ok) == ['cost: GPU [0]; IceCream about 4 min per tomogram']
+    assert not gui.dry_run_ok('ERROR: no tomograms\nRESULT: dry-run. Nothing was run.\n')
+    assert not gui.dry_run_ok('RESULT: done\n') and not gui.dry_run_ok('')

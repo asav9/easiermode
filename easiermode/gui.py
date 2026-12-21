@@ -2,8 +2,10 @@
 # Copyright (C) 2026 Van Andel Institute. Free software under the GNU GPL v3 or later: see LICENSE and NOTICE.md.
 """easiermode gui: a small window that writes the easiermode commands for you and shows the progress of a project.
 
-It runs nothing heavy and changes no file: the Project tab only builds the commands (to copy into a terminal),
-the Progress tab only runs `easiermode status` (reads folder listings and logs). A plain desktop window (Tkinter,
+The Project tab only builds the commands (to copy into a terminal). The Post tab runs easiermode post (denoise,
+segment) and destripe on a finished project: a dry-run first, then, after you confirm, the same commands with
+--apply, as children of the window (closing it stops them; finished tomograms are kept). The Progress tab only
+runs `easiermode status` (reads folder listings and logs). A plain desktop window (Tkinter,
 part of Python): on an HPC it opens in an interactive desktop session (e.g. Open OnDemand); no web server, no
 tunnel. On a cluster, run the commands in a terminal of that interactive GPU session.
 """
@@ -123,6 +125,73 @@ def from_config(path):
     return v
 
 
+POST_DEFAULTS = {'p_denoise': 'cryocare', 'p_segment': False, 'p_which': 'all', 'p_best': '5', 'p_ts': '',
+                 'p_destripe': False}
+TS_RE = re.compile(r'^[A-Za-z0-9_.*?\[\]-]+$')
+
+
+def post_check(work, p):
+    """Problems with the Post tab values (list of strings)."""
+    bad = []
+    if not work.strip() or not os.path.isabs(os.path.expanduser(work.strip())):
+        bad.append('working folder: give the full path')
+    elif not os.path.isfile(os.path.join(work.strip(), 'easiermode.yaml')):
+        bad.append('working folder: no easiermode.yaml there (make the project first: Project tab)')
+    if p['p_denoise'] == 'off' and not p['p_segment']:
+        bad.append('nothing to do: choose a denoise method or segmentation')
+    if p['p_destripe'] and p['p_denoise'] == 'off':
+        bad.append('destripe works on denoised tomograms: choose a denoise method')
+    if p['p_which'] == 'best':
+        try:
+            if int(p['p_best']) < 1:
+                raise ValueError
+        except ValueError:
+            bad.append('best N: give a whole number of 1 or more')
+    if p['p_which'] == 'list':
+        names = p['p_ts'].split()
+        if not names:
+            bad.append('tilt series: name at least one (e.g. TS_14_ts_001 "TS_11_*")')
+        bad += ['tilt series: %r is not a tilt-series name' % n for n in names if not TS_RE.match(n)]
+    return bad
+
+
+def post_commands(work, p):
+    """[post command] (+ [destripe command]) for the Post tab, each without --apply."""
+    q = shlex.quote
+    conf = q(os.path.join(work.strip().rstrip('/'), 'easiermode.yaml'))
+    a = ['easiermode', 'post', '--config', conf]
+    a += ['--denoise', '--method', p['p_denoise']] if p['p_denoise'] != 'off' else ['--no-denoise']
+    a += ['--segment'] if p['p_segment'] else ['--no-segment']
+    if p['p_which'] == 'best':
+        a += ['--best', str(int(p['p_best']))]
+    elif p['p_which'] == 'list':
+        a += ['--ts'] + [q(n) for n in p['p_ts'].split()]
+    out = [' '.join(a)]
+    if p['p_destripe']:
+        out.append('easiermode destripe --config %s --method %s' % (conf, p['p_denoise']))
+    return out
+
+
+def segment_features(work):
+    """segment.features of the project's easiermode.yaml ('' if not readable)."""
+    try:
+        return from_config(os.path.join(work, 'easiermode.yaml'))['features']
+    except Exception:
+        return ''
+
+
+def dry_run_ok(text):
+    """True when an easiermode dry-run ended well (its last RESULT line says dry-run, no ERROR line)."""
+    res = [l for l in text.splitlines() if l.startswith('RESULT:')]
+    return bool(res) and 'dry-run' in res[-1] and not any(l.startswith('ERROR') for l in text.splitlines())
+
+
+def cost_lines(text):
+    """The lines of a dry-run that say what the run costs (shown before --apply)."""
+    return [l.strip() for l in text.splitlines() if 'cost:' in l or l.strip().startswith('[denoise') or
+            l.strip().startswith('[segment')]
+
+
 STAGE_RE = re.compile(r'^ {4}(\S.*?) {2,}(done|partial|not started|unknown|skipped|running)\b\s*(.*)$')
 
 
@@ -193,7 +262,7 @@ def main(work=None):
     working folder to open (its easiermode.yaml fills the form)."""
     try:
         import tkinter as tk
-        from tkinter import filedialog, ttk
+        from tkinter import filedialog, messagebox, ttk
     except ImportError as e:
         print('ERROR: Tkinter is missing in this Python (%s). Install it into the easiermode env: '
               'conda install -n easiermode tk' % e)
@@ -212,7 +281,7 @@ def main(work=None):
     nb = ttk.Notebook(root)
     nb.pack(fill='both', expand=True, padx=6, pady=6)
     var = {k: (tk.BooleanVar(value=val) if isinstance(val, bool) else tk.StringVar(value=val))
-           for k, val in DEFAULTS.items()}
+           for k, val in list(DEFAULTS.items()) + list(POST_DEFAULTS.items())}
 
     def values():
         return {k: x.get() for k, x in var.items()}
@@ -341,6 +410,166 @@ def main(work=None):
     ttk.Button(btn, text='Copy', command=copy_all).pack(side='left', padx=6)
     ttk.Button(btn, text='Load the settings of the working folder', command=load_existing).pack(side='left')
 
+    # ---------------- Post tab ----------------
+    qf = ttk.Frame(nb, padding=8)
+    nb.add(qf, text='Post: denoise / segment')
+    qf.columnconfigure(1, weight=1)
+    ttk.Label(qf, text='On the tomograms of a finished project. "Dry-run" shows the plan and changes nothing; '
+                       '"Run" starts it here after a dry-run of the same settings.',
+              foreground='gray30').grid(row=0, column=0, columnspan=4, sticky='w', pady=(0, 6))
+    ttk.Label(qf, text='Working folder').grid(row=1, column=0, sticky='w')
+    ttk.Entry(qf, textvariable=var['work']).grid(row=1, column=1, columnspan=2, sticky='we')
+    ttk.Button(qf, text='Browse...', command=pick_dir('work')).grid(row=1, column=3, padx=4)
+    ttk.Label(qf, text='Denoise').grid(row=2, column=0, sticky='w', pady=2)
+    pdn = ttk.Combobox(qf, textvariable=var['p_denoise'], values=DENOISE, width=14, state='readonly')
+    pdn.grid(row=2, column=1, sticky='w')
+    pdn_hint = ttk.Label(qf, text=DENOISE_HELP[var['p_denoise'].get()], foreground='gray40')
+    pdn_hint.grid(row=2, column=2, columnspan=2, sticky='w')
+    var['p_denoise'].trace_add('write', lambda *a: pdn_hint.config(text=DENOISE_HELP.get(var['p_denoise'].get(), '')))
+    feat = tk.StringVar(value='')
+    ttk.Checkbutton(qf, text='Segment', variable=var['p_segment']).grid(row=3, column=0, sticky='w', pady=2)
+    ttk.Label(qf, textvariable=feat, foreground='gray40').grid(row=3, column=1, columnspan=3, sticky='w')
+    ttk.Checkbutton(qf, text='Destripe after denoising', variable=var['p_destripe']).grid(row=4, column=0,
+                                                                                          columnspan=2, sticky='w')
+    ttk.Label(qf, text='removes horizontal bright/dark bands; CPU, about 1 min per tomogram; writes '
+                       'denoised_<method>_destriped/', foreground='gray40').grid(row=4, column=2, columnspan=2,
+                                                                                sticky='w')
+    which = ttk.Frame(qf)
+    which.grid(row=5, column=0, columnspan=4, sticky='w', pady=4)
+    ttk.Label(which, text='Tilt series:  ').pack(side='left')
+    ttk.Radiobutton(which, text='all', value='all', variable=var['p_which']).pack(side='left')
+    ttk.Radiobutton(which, text='best', value='best', variable=var['p_which']).pack(side='left', padx=(12, 0))
+    ttk.Entry(which, textvariable=var['p_best'], width=4).pack(side='left')
+    ttk.Label(which, text=' (validation report)').pack(side='left')
+    ttk.Radiobutton(which, text='only:', value='list', variable=var['p_which']).pack(side='left', padx=(12, 0))
+    ttk.Entry(which, textvariable=var['p_ts'], width=40).pack(side='left')
+    qb = ttk.Frame(qf)
+    qb.grid(row=6, column=0, columnspan=4, sticky='w', pady=(8, 4))
+    pout = tk.Text(qf, height=18, wrap='word', font=('TkFixedFont', 10))
+    pout.grid(row=7, column=0, columnspan=4, sticky='nsew')
+    qf.rowconfigure(7, weight=1)
+    run = {'proc': None, 'dry': None}         # dry: (commands, work) of the last dry-run that ended well
+
+    def pvals():
+        return {k: var[k].get() for k in POST_DEFAULTS}
+
+    def say(text):
+        pout.insert('end', text)
+        pout.see('end')
+
+    def post_cmds():
+        w, pv = var['work'].get().strip(), pvals()
+        bad = post_check(w, pv)
+        if bad:
+            pout.delete('1.0', 'end')
+            say('Please fix:\n' + '\n'.join('  - ' + b for b in bad) + '\n')
+            return None
+        return post_commands(w, pv)
+
+    def show_post_commands():
+        c = post_cmds()
+        if not c:
+            return
+        pout.delete('1.0', 'end')
+        say('# Dry-run (plan only):\n%s\n\n# Run:\n%s\n' % ('\n'.join(c), '\n'.join(x + ' --apply' for x in c)))
+
+    def start(cmds, apply):
+        """Run cmds one after the other (same Python; no shell); output into the box."""
+        w = var['work'].get().strip()
+        pout.delete('1.0', 'end')
+
+        def job():
+            text, code = '', 0
+            for c in cmds:
+                argv = [sys.executable, '-m', 'easiermode.cli'] + shlex.split(c)[1:] + (['--apply'] if apply else [])
+                root.after(0, say, '$ %s%s\n' % (c, ' --apply' if apply else ''))
+                try:
+                    pr = subprocess.Popen(argv, cwd=w, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                          bufsize=1)
+                except OSError as e:
+                    root.after(0, say, 'ERROR: %s\n' % e)
+                    code = 1
+                    break
+                run['proc'] = pr
+                for line in pr.stdout:
+                    text += line
+                    root.after(0, say, line)
+                code = pr.wait()
+                run['proc'] = None
+                root.after(0, say, '\n')
+                if code:
+                    break
+            root.after(0, done, cmds, w, apply, text, code)
+        set_busy(True)
+        threading.Thread(target=job, daemon=True).start()
+
+    def done(cmds, w, apply, text, code):
+        set_busy(False)
+        if apply:
+            say('== finished with exit code %d ==\n' % code)
+            run['dry'] = None
+        elif code == 0 and dry_run_ok(text):
+            run['dry'] = (cmds, w, text)
+            say('== dry-run done: the plan is above. "Run" starts it. ==\n')
+        else:
+            run['dry'] = None
+            say('== the dry-run found a problem (see above); fix it before running ==\n')
+        run_btn.config(state='normal' if run['dry'] else 'disabled')
+
+    def dry():
+        c = post_cmds()
+        if c:
+            start(c, False)
+
+    def go():
+        c = post_cmds()
+        if not c or not run['dry'] or run['dry'][:2] != (c, var['work'].get().strip()):
+            pout.delete('1.0', 'end')
+            say('The settings changed since the last dry-run: press "Dry-run" first.\n')
+            run_btn.config(state='disabled')
+            return
+        cost = cost_lines(run['dry'][2])
+        if not messagebox.askokcancel('Start?', 'This starts:\n\n%s\n\n%s\n\nIt runs while this window is open; '
+                                      'closing the window stops it (finished tomograms are kept).' % (
+                                          '\n'.join(x + ' --apply' for x in c), '\n'.join(cost[:6]))):
+            return
+        start(c, True)
+
+    def stop():
+        pr = run['proc']
+        if pr and pr.poll() is None and messagebox.askokcancel('Stop?', 'Stop the running command? Finished '
+                                                               'tomograms are kept; the same Run continues later.'):
+            pr.terminate()          # SIGTERM: easiermode stops its child programs and marks the run STOP
+
+    def set_busy(b):
+        for x in (dry_btn, mk_btn):
+            x.config(state='disabled' if b else 'normal')
+        run_btn.config(state='disabled')
+        stop_btn.config(state='normal' if b else 'disabled')
+
+    mk_btn = ttk.Button(qb, text='Show the commands', command=show_post_commands)
+    mk_btn.pack(side='left')
+    dry_btn = ttk.Button(qb, text='Dry-run', command=dry)
+    dry_btn.pack(side='left', padx=6)
+    run_btn = ttk.Button(qb, text='Run', command=go, state='disabled')
+    run_btn.pack(side='left')
+    stop_btn = ttk.Button(qb, text='Stop', command=stop, state='disabled')
+    stop_btn.pack(side='left', padx=6)
+
+    def on_post_tab():
+        f = segment_features(var['work'].get().strip())
+        feat.set('features: %s (from easiermode.yaml; change them with the Project tab)' % f if f else
+                 'features from easiermode.yaml')
+
+    def on_close():
+        pr = run['proc']
+        if pr and pr.poll() is None:
+            if not messagebox.askokcancel('Quit?', 'A command is still running. Quit and stop it?'):
+                return
+            pr.terminate()
+        root.destroy()
+    root.protocol('WM_DELETE_WINDOW', on_close)
+
     # ---------------- Progress tab ----------------
     gf = ttk.Frame(nb, padding=8)
     nb.add(gf, text='Progress')
@@ -410,6 +639,7 @@ def main(work=None):
     if work:
         var['work'].set(os.path.abspath(os.path.expanduser(work)))
         load_existing()
-    nb.bind('<<NotebookTabChanged>>', lambda e: refresh() if nb.index('current') == 1 else None)
+    nb.bind('<<NotebookTabChanged>>', lambda e: refresh() if nb.index('current') == 2 else
+            on_post_tab() if nb.index('current') == 1 else None)
     root.mainloop()
     return 0
