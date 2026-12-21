@@ -21,7 +21,8 @@ class _Runner(_IceRunner):
                 os.makedirs(conf['path'], exist_ok=True)
                 open(os.path.join(conf['path'], 'cryocare.tar.gz'), 'w').close()
             if 'cryoCARE_predict.py' in cmd:
-                assert conf['even'] == conf['odd']          # one half alone
+                if 'halves_tmp' in conf['output']:
+                    assert conf['even'] == conf['odd']      # one half alone
                 os.makedirs(conf['output'])                 # cryoCARE refuses an existing folder
                 for f in conf['even']:
                     open(os.path.join(conf['output'], os.path.basename(f)), 'w').write(f)
@@ -39,7 +40,7 @@ def test_chain_trains_cryocare_makes_halves_then_icecream_on_them(tmp_path):
     assert chain.run(p, r, r, [0]) == 0
     files = ['%s_10.00Apx.mrc' % n for n in names]
     assert os.path.isfile(cryocare.model_path(w))
-    assert not os.path.isdir(os.path.join(w, 'denoised_cryocare'))           # no full cryoCARE tomograms
+    assert sorted(os.listdir(os.path.join(w, 'denoised_cryocare'))) == files   # cryoCARE alone too, to compare
     for sub in ('even', 'odd'):
         got = sorted(os.listdir(os.path.join(w, chain.HALVES, sub)))
         assert got == files
@@ -60,9 +61,22 @@ def test_chain_trains_cryocare_makes_halves_then_icecream_on_them(tmp_path):
     r = _Runner(w)
     assert chain.run(p, r, r, [0]) == 0
     cc = [c for c in r.cmds if 'cryoCARE_predict' in c]
-    assert len(cc) == 2 and json.load(open(os.path.join(w, 'cryocare', 'predict_odd_config.json')))['odd'] == [
+    assert len(cc) == 3 and json.load(open(os.path.join(w, 'cryocare', 'predict_odd_config.json')))['odd'] == [
         os.path.join(w, RAW, 'odd', 'TS_9_10.00Apx.mrc')]
     assert not [c for c in r.cmds if ' train ' in c or 'cryoCARE_train' in c]
+    assert 'TS_9_10.00Apx.mrc' in os.listdir(os.path.join(w, 'denoised_cryocare'))
+
+
+def test_chain_without_the_full_cryocare_tomograms(tmp_path):
+    _tomos(tmp_path, ['TS_1', 'TS_2'])
+    w = str(tmp_path)
+    p = {'work': w, 'raw_dir': RAW, 'patterns': ['*_10.00Apx.mrc'],
+         'denoise': {'output': 'denoised_cryocare_icecream', 'overwrite': False, 'cryocare_full': False}}
+    r = _Runner(w)
+    assert chain.run(p, r, r, [0]) == 0
+    assert not os.path.isdir(os.path.join(w, 'denoised_cryocare'))
+    assert len([c for c in r.cmds if 'cryoCARE_predict' in c]) == 2
+    assert 'skipped (denoise.cryocare_full: false)' in '\n'.join(chain.plan(p, [0])[0])
 
 
 def test_plan_lists_the_three_steps(tmp_path):
@@ -72,4 +86,5 @@ def test_plan_lists_the_three_steps(tmp_path):
     lines, problems = chain.plan(p, [0, 1])
     text = '\n'.join(lines)
     assert problems == [] and 'train it (about 1 h' in text and '2 tomograms -> cryocare_halves' in text
+    assert 'denoised_cryocare/: 2 to do' in text
     assert '10000 iterations on 2 GPU(s)' in text and 'denoised_cryocare_icecream/: 2 tomograms' in text

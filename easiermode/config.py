@@ -79,6 +79,8 @@ denoise:                      # after recon (also: easiermode post); GPU, about 
                               #   (slow brightness changes along Y seen on some lamellae; CPU; easiermode destripe)
   icecream_iterations: null   # icecream only: training iterations on ONE GPU (null = 50000, about 11.5 h); divided
                               #   by the number of GPUs (IceCream's multi-GPU training)
+  cryocare_full: true         # cryocare_icecream only: also write the cryoCARE-only tomograms to denoised_cryocare/
+                              #   (to compare, and to use them if IceCream on top is not better; about 2-3 min each)
 
 segment:                      # after denoise; GPU, about 1-3 min per tomogram per feature
   enabled: {sg_on}              # true = easiermode recon --apply also segments; easiermode init --segment

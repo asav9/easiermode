@@ -37,7 +37,7 @@ TRAIN_TIME = {'cryocare': 'about 1 h, once per project',
 SEGMENT_INPUTS = ('raw', 'denoised')
 DENOISE_DEFAULTS = {'enabled': False, 'method': 'iso', 'output': None, 'overwrite': False, 'tta': 4,
                     'cryocare_train': None, 'icecream_train': None, 'icecream_iterations': None,
-                    'destripe': False}
+                    'destripe': False, 'cryocare_full': True}
 SEGMENT_DEFAULTS = {'enabled': False, 'features': ['membrane'], 'input': 'raw', 'output': 'segmented',
                     'tta': 2, 'overwrite': False}
 
@@ -106,6 +106,7 @@ def post_settings(cfg, denoise=None, segment=None, method=None, ts=None):
     d['output'] = d['output'] or 'denoised_%s' % d['method']
     d['overwrite'] = _bool(d['overwrite'], 'denoise.overwrite')
     d['destripe'] = _bool(d['destripe'], 'denoise.destripe')
+    d['cryocare_full'] = _bool(d['cryocare_full'], 'denoise.cryocare_full')
     for key in ('cryocare_train', 'icecream_train'):
         ct = d[key]
         if isinstance(ct, str):
@@ -312,7 +313,7 @@ def plan(cfg, log, denoise=None, segment=None, after_recon=False, gpu_check=True
         log('    [segment   skip] (segment.enabled: false)')
     if need_gpu:
         if is_chain:
-            log('    cost: GPU %s; cryoCARE about 1 h training (if needed) + about 5 min per tomogram (both halves); '
+            log('    cost: GPU %s; cryoCARE about 1 h training (if needed) + about 5 min per tomogram (both halves) + about 2-3 min per tomogram (cryoCARE alone, denoised_cryocare/; denoise.cryocare_full); '
                 '%s; segment about 1-3 min per tomogram per feature (%d tomograms now)' % (gpus, icecream.cost(len(gpus), p['denoise'].get('icecream_iterations')), n_raw))
         elif is_cc and p['denoise']['method'] == 'icecream':
             log('    cost: GPU %s; %s; segment about 1-3 min per tomogram per feature (%d tomograms now)'

@@ -3,7 +3,9 @@
 """denoise.method cryocare_icecream: cryoCARE first, then IceCream on the cryoCARE-denoised halves.
 
   1. cryoCARE  the project's cryoCARE model (<work>/cryocare/, trained here if missing, like denoise.method
-               cryocare; denoise.cryocare_train picks its tilt series). No full cryoCARE tomograms are made.
+               cryocare; denoise.cryocare_train picks its tilt series), and the cryoCARE-only tomograms
+               -> <work>/denoised_cryocare/ (as denoise.method cryocare; to compare and to fall back on them;
+               denoise.cryocare_full: false skips them).
   2. halves    cryoCARE denoises each half alone (even, then odd: cryoCARE_predict.py given the same half twice)
                -> <work>/cryocare_halves/even|odd/<tomogram file name>. Kept for later runs (2 x the size of the
                tomograms; delete the folder when the project is done).
@@ -109,10 +111,15 @@ def plan(p, gpus):
     if ic_state != 'ok':                # IceCream training needs the halves of its tilt series too (as run())
         need += [n for n in icecream.train_set(ok, cryocare.read_pass_list(work), d.get(icecream.TRAIN_KEY))[0]
                  if n not in need]
+    cc_out = os.path.join(work, 'denoised_cryocare')
+    cc_todo = [n for n in ok if d['overwrite'] or not os.path.isfile(os.path.join(cc_out, n))]
     lines = ['    [denoise   RUN ] cryoCARE, then IceCream on the cryoCARE-denoised halves:',
              '                     1. cryoCARE model: %s' % (
                  'trained before (%s, on %d tilt series)' % (cryocare.model_path(work), len(cc_on))
                  if cc_state == 'ok' else 'train it (about 1 h, once per project)'),
+             '                        cryoCARE-only tomograms -> denoised_cryocare/: %s' % (
+                 '%d to do (about 2-3 min each; to compare)' % len(cc_todo) if d.get('cryocare_full', True)
+                 else 'skipped (denoise.cryocare_full: false)'),
              '                     2. cryoCARE on each half alone: %d tomograms -> %s/even|odd/ (about 5 min each%s)'
              % (len(halves_todo(work, raw_dir, need)), HALVES,
                 '; includes the IceCream training set' if len(need) > len(todo) else ''),
@@ -133,9 +140,9 @@ def run(p, cc_runner, ic_runner, gpus):
     if not names:
         cc_runner.say('ERROR: cryocare_icecream: no tomogram with odd/even halves')
         return 1
-    pc = copy.deepcopy(p)               # cryoCARE: its own model and settings, train only
-    pc['denoise']['output'] = 'denoised_cryocare'
-    code = cryocare.run(pc, cc_runner, gpus[0], predict=False)
+    pc = copy.deepcopy(p)               # cryoCARE: its own model and output, as denoise.method cryocare
+    pc['denoise'].update(output='denoised_cryocare', asked_output=None, method='cryocare')
+    code = cryocare.run(pc, cc_runner, gpus[0], predict=d.get('cryocare_full', True))
     if code:
         return code
     out = os.path.join(work, d['output'])
@@ -148,7 +155,7 @@ def run(p, cc_runner, ic_runner, gpus):
         code = make_halves(work, raw_dir, todo, cc_runner, gpus[0])
         if code:
             return code
-    else:
+    elif need:
         cc_runner.say('cryocare_icecream: the cryoCARE halves of %d tomograms are up to date in %s/' % (
             len(need), HALVES))
     return icecream.run(p, ic_runner, gpus, dname=DIR, hroot=HALVES)

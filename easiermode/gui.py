@@ -24,7 +24,7 @@ DENOISE_HELP = {'off': 'no denoising',
                 'cryocare': 'trained on this dataset; removes only noise (best for measuring)',
                 'icecream': 'trained here; also fills the missing wedge, smoother (good for segmenting myelin); slow',
                 'cryocare_icecream': 'cryoCARE, then IceCream on its halves: cleanest myelin, removes the most signal; '
-                                     'slowest',
+                                     'slowest; also writes denoised_cryocare/ to compare',
                 'iso': 'IsoNet2-like, pretrained; fills the missing wedge',
                 'ddw': 'DeepDeWedge, pretrained',
                 'n2n': 'noise2noise, pretrained (needs half maps)'}
