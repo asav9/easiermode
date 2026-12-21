@@ -2,11 +2,12 @@
 # Copyright (C) 2026 Van Andel Institute. Free software under the GNU GPL v3 or later: see LICENSE and NOTICE.md.
 """easiermode gui: a small window that writes the easiermode commands for you and shows the progress of a project.
 
-The Setup tab installs easiermode's tools and connects them (easiermode/setup_gui.py; it also opens alone, before
-anything is installed: scripts/setup_gui.sh). The Project tab only builds the commands (to copy into a terminal). The Post tab runs easiermode post (denoise,
-segment) and destripe on a finished project: a dry-run first, then, after you confirm, the same commands with
---apply, as children of the window (closing it stops them; finished tomograms are kept). The Progress tab only
-runs `easiermode status` (reads folder listings and logs). A plain desktop window (Tkinter,
+Tabs, in order: Setup installs easiermode's tools and connects them (easiermode/setup_gui.py; it also opens alone,
+before anything is installed: scripts/setup_gui.sh). Project only builds the commands (to copy into a terminal).
+Post runs easiermode post (denoise, segment) and destripe on a finished project: a dry-run first, then, after you
+confirm, the same commands with --apply, as children of the window (closing it stops them; finished tomograms are
+kept). At the bottom of each tab: its progress in percent (Setup: the install steps; Project and Post: the
+project, from `easiermode status`, which only reads folder listings and logs). A plain desktop window (Tkinter,
 part of Python): on an HPC it opens in an interactive desktop session (e.g. Open OnDemand); no web server, no
 tunnel. On a cluster, run the commands in a terminal of that interactive GPU session.
 """
@@ -38,7 +39,7 @@ FEATURES = ('membrane', 'actin', 'microtubule', 'intermediate_filament', 'riboso
 DEFAULTS = {'src': '', 'work': '', 'apix': '0.925', 'dose': '', 'tilt_axis': str(cfgmod.DEFAULT_TILT_AXIS),
             'thickness': str(cfgmod.DEFAULT_THICKNESS), 'gain': '', 'keep': '', 'site': '',
             'missalignment': 'off', 'denoise': 'off', 'segment': False, 'features': 'membrane', 'tools_root': ''}
-AUTO_REFRESH_S = 120          # progress tab: easiermode status at most every 2 min (it lists folders)
+AUTO_REFRESH_S = 120          # progress at the bottom of the tabs: easiermode status at most every 2 min (it lists folders)
 
 
 def check(v):
@@ -346,7 +347,7 @@ def main(work=None):
         from_text()
         return box
 
-    def progress_panel(parent, row, cols):
+    def progress_panel(parent, row, cols, height=5):
         """A compact progress view (overall bar + stages of `easiermode status`) at the bottom of a tab.
         Returns (refresh, follow): follow(True) refreshes every AUTO_REFRESH_S while a run goes on."""
         head = ttk.Frame(parent)
@@ -354,10 +355,15 @@ def main(work=None):
         ttk.Label(head, text='Progress', font=('TkDefaultFont', 10, 'bold')).pack(side='left')
         bar = ttk.Progressbar(head, maximum=100, length=300)
         bar.pack(side='left', padx=8)
+        pct = tk.StringVar(value='-- %')
+        ttk.Label(head, textvariable=pct, font=('TkDefaultFont', 11, 'bold')).pack(side='left')
         note = tk.StringVar(value='')
-        ttk.Label(head, textvariable=note, foreground='gray40').pack(side='left')
+        ttk.Label(head, textvariable=note, foreground='gray40').pack(side='left', padx=8)
+        auto = tk.BooleanVar(value=False)
         ttk.Button(head, text='Refresh', command=lambda: refresh()).pack(side='right')
-        tv = ttk.Treeview(parent, columns=('state', 'pct', 'detail'), height=5)
+        ttk.Checkbutton(head, text='every %d min' % (AUTO_REFRESH_S // 60), variable=auto,
+                        command=lambda: follow(auto.get())).pack(side='right', padx=6)
+        tv = ttk.Treeview(parent, columns=('state', 'pct', 'detail'), height=height)
         for c, t, w in (('#0', 'stage', 240), ('state', 'state', 90), ('pct', '%', 50), ('detail', 'detail', 460)):
             tv.heading(c, text=t)
             tv.column(c, width=w, anchor='e' if c == 'pct' else 'w')
@@ -367,6 +373,7 @@ def main(work=None):
         def refresh():
             work = var['work'].get().strip()
             if st['busy'] or not work or not os.path.isfile(os.path.join(work, 'easiermode.yaml')):
+                note.set('no project in the working folder yet' if work else 'give the working folder')
                 return
             st['busy'] = True
             note.set('reading ...')
@@ -384,7 +391,8 @@ def main(work=None):
                 tv.insert('', 'end', text=stage, values=(state, '' if pc is None else pc, detail))
             o = overall(rows)
             bar['value'] = o or 0
-            note.set(('overall %s%%, ' % o if o is not None else '') + 'updated %s' % time.strftime('%H:%M:%S'))
+            pct.set('%s %%' % o if o is not None else '-- %')
+            note.set('updated %s' % time.strftime('%H:%M:%S'))
 
         def tick():
             if st['follow']:
@@ -392,11 +400,16 @@ def main(work=None):
                 root.after(AUTO_REFRESH_S * 1000, tick)
 
         def follow(on):
+            on = on or auto.get()
             was, st['follow'] = st['follow'], on
             if on and not was:
                 root.after(AUTO_REFRESH_S * 1000, tick)
             refresh()
         return refresh, follow
+
+    # ---------------- Setup tab (first) ----------------
+    from . import setup_gui
+    setup_stop, setup_busy = setup_gui.build(root, nb, tk, ttk, messagebox, filedialog)
 
     # ---------------- Project tab ----------------
     pf = ttk.Frame(nb, padding=8)
@@ -472,9 +485,10 @@ def main(work=None):
     btn = ttk.Frame(pf)
     btn.grid(row=row[0], column=0, columnspan=4, sticky='w', pady=(12, 4))
     row[0] += 1
-    out = tk.Text(pf, height=16, wrap='word', font=('TkFixedFont', 10))
+    out = tk.Text(pf, height=10, wrap='word', font=('TkFixedFont', 10))
     out.grid(row=row[0], column=0, columnspan=4, sticky='nsew')
     pf.rowconfigure(row[0], weight=1)
+    proj_refresh, _ = progress_panel(pf, row[0] + 1, 4, height=4)   # the project's progress, at the bottom
     row[0] += 1
 
     def show_commands():
@@ -491,7 +505,7 @@ def main(work=None):
                 '# 1. Check: shows the plan, changes nothing\n%s\n\n'
                 '# 2. Run everything (link, motion/CTF, alignment, tomograms%s%s)\n%s\n\n'
                 '# Later, to (re)do only denoising / segmentation on the finished tomograms:\n%s\n%s\n\n'
-                '# Progress (or use the Progress tab):\n%s\n') % (
+                '# Progress in a terminal (also at the bottom of this tab):\n%s\n') % (
             env, c['run'], ', denoise' if v['denoise'] != 'off' else '',
             ', segment' if v['segment'] else '', c['run_apply'], c['post'], c['post_apply'], c['status'])
         out.insert('end', text)
@@ -706,85 +720,19 @@ def main(work=None):
         root.destroy()
     root.protocol('WM_DELETE_WINDOW', on_close)
 
-    # ---------------- Progress tab ----------------
-    gf = ttk.Frame(nb, padding=8)
-    nb.add(gf, text='Progress')
-    gf.columnconfigure(1, weight=1)
-    ttk.Label(gf, text='Working folder').grid(row=0, column=0, sticky='w')
-    ttk.Entry(gf, textvariable=var['work']).grid(row=0, column=1, sticky='we')
-    ttk.Button(gf, text='Browse...', command=pick_dir('work')).grid(row=0, column=2, padx=4)
-    auto = tk.BooleanVar(value=False)
-    bar = ttk.Frame(gf)
-    bar.grid(row=1, column=0, columnspan=3, sticky='we', pady=6)
-    msg = tk.StringVar(value='')
-    total = ttk.Progressbar(gf, maximum=100)
-    total.grid(row=2, column=0, columnspan=3, sticky='we')
-    tree = ttk.Treeview(gf, columns=('state', 'pct', 'detail'), height=10)
-    tree.heading('#0', text='stage')
-    tree.heading('state', text='state')
-    tree.heading('pct', text='%')
-    tree.heading('detail', text='detail')
-    tree.column('#0', width=260)
-    tree.column('state', width=90)
-    tree.column('pct', width=50, anchor='e')
-    tree.column('detail', width=480)
-    tree.grid(row=3, column=0, columnspan=3, sticky='nsew', pady=6)
-    log = tk.Text(gf, height=14, wrap='none', font=('TkFixedFont', 9))
-    log.grid(row=4, column=0, columnspan=3, sticky='nsew')
-    gf.rowconfigure(4, weight=1)
-    busy = [False]
-
-    def refresh():
-        if busy[0]:
-            return
-        work = var['work'].get().strip()
-        if not work:
-            msg.set('Give the working folder first.')
-            return
-        busy[0] = True
-        msg.set('Reading the status of %s ...' % work)
-
-        def job():
-            text = run_status(work)
-            extra = output_rows(work) if os.path.isfile(os.path.join(work, 'easiermode.yaml')) else []
-            root.after(0, lambda: show(text, extra))
-        threading.Thread(target=job, daemon=True).start()
-
-    def show(text, extra=()):
-        busy[0] = False
-        rows = parse_status(text) + list(extra)
-        tree.delete(*tree.get_children())
-        for stage, state, detail, pc in rows:
-            tree.insert('', 'end', text=stage, values=(state, '' if pc is None else pc, detail))
-        o = overall(rows)
-        total['value'] = o or 0
-        import time
-        msg.set(('overall %s%%   ' % o if o is not None else '') + 'updated %s' % time.strftime('%H:%M:%S'))
-        log.delete('1.0', 'end')
-        log.insert('end', text)
-
-    def tick():
-        if auto.get():
-            refresh()
-        root.after(AUTO_REFRESH_S * 1000, tick)
-
-    ttk.Button(bar, text='Refresh', command=refresh).pack(side='left')
-    ttk.Checkbutton(bar, text='every %d min' % (AUTO_REFRESH_S // 60), variable=auto).pack(side='left', padx=8)
-    ttk.Label(bar, textvariable=msg).pack(side='left', padx=8)
-    root.after(AUTO_REFRESH_S * 1000, tick)
     if work:
         var['work'].set(os.path.abspath(os.path.expanduser(work)))
         load_existing()
-    from . import setup_gui
-    setup_stop, setup_busy = setup_gui.build(root, nb, tk, ttk, messagebox, filedialog)   # last tab
 
     def tab_changed(e):
         i = nb.index('current')
-        if i == 2:
-            refresh()
-        elif i == 1:
+        if i == 1:
+            proj_refresh()
+        elif i == 2:
             on_post_tab()
             post_refresh()
     nb.bind('<<NotebookTabChanged>>', tab_changed)
+    if work or os.path.isfile(os.path.expanduser('~/.easiermode/settings.yaml')):
+        nb.select(1)                # set up already: start at Project (Setup stays the first tab)
     root.mainloop()
     return 0

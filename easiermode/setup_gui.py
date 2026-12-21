@@ -132,7 +132,7 @@ def build(root, nb, tk, ttk, messagebox, filedialog):
     ttk.Label(sf, text='Installs easiermode and its tools and connects them: one button. Steps already done are '
                        'skipped, so you can run it again at any time (also after an error).',
               wraplength=900).grid(row=0, column=0, columnspan=3, sticky='w', pady=(0, 8))
-    tools = tk.StringVar(value=os.path.join(REPO, 'tools'))
+    tools = tk.StringVar(value=settings_tools() or os.path.join(REPO, 'tools'))   # the one in use, if any
     no_ma = tk.BooleanVar(value=False)
     ttk.Label(sf, text='Tools folder').grid(row=1, column=0, sticky='w')
     ttk.Entry(sf, textvariable=tools).grid(row=1, column=1, sticky='we')
@@ -164,8 +164,12 @@ def build(root, nb, tk, ttk, messagebox, filedialog):
     # progress at the bottom of the tab
     ttk.Label(sf, text='Progress', font=('TkDefaultFont', 10, 'bold')).grid(row=9, column=0, sticky='w',
                                                                             pady=(6, 0))
-    pbar = ttk.Progressbar(sf, maximum=len(STEPS))
-    pbar.grid(row=9, column=1, columnspan=2, sticky='we', pady=(6, 0))
+    pfr = ttk.Frame(sf)
+    pfr.grid(row=9, column=1, columnspan=2, sticky='we', pady=(6, 0))
+    pbar = ttk.Progressbar(pfr, maximum=len(STEPS), length=300)
+    pbar.pack(side='left')
+    pct = tk.StringVar(value='0 %')
+    ttk.Label(pfr, textvariable=pct, font=('TkDefaultFont', 11, 'bold')).pack(side='left', padx=8)
     tree = ttk.Treeview(sf, columns=('state', 'detail'), height=4)
     tree.heading('#0', text='step')
     tree.heading('state', text='state')
@@ -187,6 +191,7 @@ def build(root, nb, tk, ttk, messagebox, filedialog):
         tree.item(step, values=(st, old[1] if detail is None else detail))
         pbar['value'] = sum(1 for k, _, _ in STEPS if tree.item(k, 'values')[0] == 'done') + \
             0.5 * sum(1 for k, _, _ in STEPS if tree.item(k, 'values')[0] == 'running')
+        pct.set('%d %%' % round(100.0 * pbar['value'] / len(STEPS)))
 
     def show_state(*a):
         s = state(tools.get().strip())
