@@ -144,7 +144,7 @@ echo "   4b. envs/cryocare       cryoCARE 0.2.2, TensorFlow $TF_VER (denoise.met
 echo "   4c. envs/icecream       IceCream 0.4.0, torch 2.8.0 (denoise.method: icecream)  ~8 GB"
 echo "   5. VERSIONS.txt, logs/  (what was installed, full install logs)"
 echo "   Then (by hand, see the end): easiermode setup per user, easiermode wrapper patch once, chmod read-only."
-if [ $APPLY = 0 ]; then echo; echo "Dry-run only. Nothing changed. Run again with --apply to install."; exit 0; fi
+if [ $APPLY = 0 ]; then echo; echo "Dry-run only. Nothing changed. Now you can run it again with --apply to install."; exit 0; fi
 
 if [ $EXISTS = 1 ]; then
   echo

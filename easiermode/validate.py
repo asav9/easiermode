@@ -345,7 +345,7 @@ def run_validate(cfg, apply=False, show=40):
 
     if not apply:
         log('')
-        log('RESULT: dry-run. Nothing was written. Re-run with --apply to write validation.csv, pass_list.txt '
+        log('RESULT: dry-run. Nothing was written. Now you can run the same command with --apply to write validation.csv, pass_list.txt '
             'and report.html in %s' % out_dir)
         return 0
     os.makedirs(out_dir, exist_ok=True)

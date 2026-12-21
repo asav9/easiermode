@@ -45,7 +45,7 @@ else
 fi
 if [ -f "$CONDA_SH" ]; then echo "   OK    conda.sh found"; else echo "   STOP  conda.sh not found: ${CONDA_SH:-?} (give --conda)"; ok=0; fi
 [ $ok = 1 ] || { echo; echo "Stopped because of the STOP line(s) above. Nothing was changed."; exit 1; }
-if [ $APPLY = 0 ]; then echo; echo "Dry-run only. Nothing changed. Run again with --apply to install."; exit 0; fi
+if [ $APPLY = 0 ]; then echo; echo "Dry-run only. Nothing changed. Now you can run it again with --apply to install."; exit 0; fi
 
 L=$ROOT/logs; mkdir -p "$L"
 LOG=$L/cryocare.log

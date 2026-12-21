@@ -51,7 +51,7 @@ if [ -f "$CONDA_SH" ]; then echo "   OK    conda.sh found"; else echo "   STOP  
 if command -v git >/dev/null 2>&1; then echo "   OK    git found (pip installs IceCream from GitHub)"
 else echo "   STOP  git not found (pip needs it to install IceCream from GitHub)"; ok=0; fi
 [ $ok = 1 ] || { echo; echo "Stopped because of the STOP line(s) above. Nothing was changed."; exit 1; }
-if [ $APPLY = 0 ]; then echo; echo "Dry-run only. Nothing changed. Run again with --apply to install."; exit 0; fi
+if [ $APPLY = 0 ]; then echo; echo "Dry-run only. Nothing changed. Now you can run it again with --apply to install."; exit 0; fi
 
 L=$ROOT/logs; mkdir -p "$L"
 LOG=$L/icecream.log

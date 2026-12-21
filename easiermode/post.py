@@ -412,7 +412,7 @@ def run_post(cfg, apply=False, denoise=None, segment=None, method=None, ts=None)
         log('RESULT: problems found. Nothing was run.')
         return 1
     if not apply:
-        log('RESULT: dry-run. Nothing was run. Re-run with --apply to start.')
+        log('RESULT: dry-run. Nothing was run. Now you can run the same command with --apply to start.')
         return 0
     log.append_to(log_path)
     t0 = time.time()

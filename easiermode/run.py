@@ -170,7 +170,7 @@ def run_all(init_args, apply=False, chain=3, tools_root=None):
         if not apply and not os.path.isfile(settings_path()):
             print('')
             print('Plan with --apply: setup (above), then %s.' % ', '.join(STEPS))
-            print('RESULT: dry-run. Nothing was written. Re-run the same command with --apply.')
+            print('RESULT: dry-run. Nothing was written. Now you can run the same command with --apply.')
             return 0
 
     _banner(1, 'init')
@@ -192,7 +192,7 @@ def run_all(init_args, apply=False, chain=3, tools_root=None):
                 print('(could not read the earlier runs: %s)' % e)
         print('On an HPC submit node the reconstruction is not run here: a batch job chain of %d jobs is written '
               'and the line to submit it is printed.' % chain)
-        print('RESULT: dry-run. Nothing was written. Re-run the same command with --apply.')
+        print('RESULT: dry-run. Nothing was written. Now you can run the same command with --apply.')
         return 0
 
     try:

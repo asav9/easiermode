@@ -848,7 +848,7 @@ def run_recon(cfg, apply=False, steps='11111111', force_align=False, allow_faile
             log('RESULT: problems found. Nothing was run.')
             return 1
         if not apply:
-            log('RESULT: dry-run. Nothing was run. Re-run with --apply to start.')
+            log('RESULT: dry-run. Nothing was run. Now you can run the same command with --apply to start.')
             return 0
         with open(os.path.join(work, JSON_NAME), 'w') as fh:
             json.dump(ej, fh, indent=2)
@@ -928,7 +928,7 @@ def run_recon(cfg, apply=False, steps='11111111', force_align=False, allow_faile
         log('RESULT: problems found. Nothing was run.')
         return 1
     if not apply:
-        log('RESULT: dry-run. Nothing was run. Re-run with --apply to start.')
+        log('RESULT: dry-run. Nothing was run. Now you can run the same command with --apply to start.')
         return 0
 
     # ---- run ----------------------------------------------------------------------------------

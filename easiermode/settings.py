@@ -237,7 +237,7 @@ def run_setup(site=None, tools_root=None, envs=None, models=None, apply=False, r
         log('RESULT: %s already has these settings (already identical). Nothing to change.' % path)
         return 0
     if not apply:
-        log('RESULT: dry-run. Nothing was written. Re-run with --apply to write %s%s'
+        log('RESULT: dry-run. Nothing was written. Now you can run the same command with --apply to write %s%s'
             % (path, ' (the old file is kept as .bak)' if os.path.exists(path) else ''))
         return 0
     os.makedirs(os.path.dirname(path), exist_ok=True)

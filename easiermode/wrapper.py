@@ -220,7 +220,7 @@ def run_wrapper(cfg, apply=False, restore=False):
         log('    (none)')
     log('')
     if not apply:
-        log('RESULT: dry-run. Nothing changed. Re-run with --apply to %s.' % action)
+        log('RESULT: dry-run. Nothing changed. Now you can run the same command with --apply to %s.' % action)
         return 0
 
     if not restore:

@@ -138,7 +138,7 @@ def run_destripe(cfg, inp=None, apply=False, method=None):
     log('tomograms in %s/: %d; to do: %d (the others are in %s/ already)' % (src, len(names), len(left), out))
     log('cost: CPU only, about 1 min per tomogram (reads and writes each once); %s/ is not changed' % src)
     if not apply:
-        log('RESULT: dry-run. Nothing was written. Re-run with --apply.')
+        log('RESULT: dry-run. Nothing was written. Now you can run the same command with --apply.')
         return 0
     rc = run_folder(work, src, out, patterns, log)
     log.append_to(os.path.join(work, 'easiermode_destripe_%s.log' % time.strftime('%Y%m%d_%H%M%S')))

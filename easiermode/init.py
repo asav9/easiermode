@@ -431,7 +431,7 @@ def run_init(src, work, name=None, raw_root=None, site=None, apply=False, missal
         log('RESULT: problems found. Nothing was written.')
         return 1
     if not apply:
-        log('RESULT: dry-run. Nothing was written. Re-run with --apply to create %s' % target)
+        log('RESULT: dry-run. Nothing was written. Now you can run the same command with --apply to create %s' % target)
         return 0
 
     if old_text is not None and not changed:

@@ -235,7 +235,7 @@ def run_resume(cfg, apply=False, force=False, show=12):
             cfg.get('_path', '<easiermode.yaml>'), p['steps'], p['engine'])
     log('Next     : %s' % cmd)
     if not apply:
-        log('RESULT: dry-run. Nothing was run. Re-run with --apply to continue.')
+        log('RESULT: dry-run. Nothing was run. Now you can run the same command with --apply to continue.')
         return 0
     log('')
     from .recon import run_recon

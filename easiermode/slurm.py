@@ -214,7 +214,7 @@ def run_sbatch(cfg, job='recon', apply=False, steps='11111111', denoise=None, se
         log('RESULT: problems found. Nothing was written.')
         return 1
     if not apply:
-        log('RESULT: dry-run. Nothing was written. Re-run with --apply to write the script.')
+        log('RESULT: dry-run. Nothing was written. Now you can run the same command with --apply to write the script.')
         return 0
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, 'w') as fh:

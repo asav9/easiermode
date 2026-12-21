@@ -266,7 +266,7 @@ def run_axis(cfg, apply=False, tol=2.0, show=40):
     log('    files: tiltstack/<TS>/<TS>.aln, tiltstack/<TS>/<TS>_Imod/*.xf, alignments/<TS>/*.xf '
         '(originals copied to alignments_before_axis180_<time>/ first)')
     if not apply:
-        log('RESULT: dry-run. Nothing was changed. Re-run with --apply to fix.')
+        log('RESULT: dry-run. Nothing was changed. Now you can run the same command with --apply to fix.')
         return 0
     stamp = datetime.datetime.now().strftime('%Y%m%d_%H%M%S')
     fix_flips(work, rows, target, stamp, log)
@@ -366,7 +366,7 @@ def measure_axis(cfg, apply=False, n=5, say=None):
     gpus = s['gpus'] or list(range(len(list_gpus() or [])))
     if not apply:
         log('    cost: about 1 min of GPU per tilt series (%d GPU(s))' % max(1, len(gpus)))
-        log('RESULT: dry-run. Nothing was run. Re-run with --apply to measure.')
+        log('RESULT: dry-run. Nothing was run. Now you can run the same command with --apply to measure.')
         return 0, None
     if not gpus:
         log('ERROR: no GPU found (nvidia-smi -L)')
