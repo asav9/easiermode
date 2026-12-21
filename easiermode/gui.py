@@ -30,7 +30,11 @@ DENOISE_HELP = {'off': 'no denoising',
                 'iso': 'IsoNet2-like, pretrained; fills the missing wedge',
                 'ddw': 'DeepDeWedge, pretrained',
                 'n2n': 'noise2noise, pretrained (needs half maps)'}
-MISSALIGN = ('off', 'pretrained')
+MISSALIGN = ('off', 'pretrained', 'train')
+MISSALIGN_HELP = {'off': 'AreTomo3 alignment only (fastest)',
+                  'pretrained': 'pretrained models: better alignment, about +2 h GPU',
+                  'train': 'trains its own models on this dataset: best for unusual samples, days of GPU '
+                           '(n_iterations etc. in easiermode.yaml)'}
 # easymode list (2026-12): the features easymode can segment
 FEATURES = ('membrane', 'actin', 'microtubule', 'intermediate_filament', 'ribosome', 'mitochondrion',
             'mitochondrial_granule', 'atp_synthase', 'prohibitin', 'nucleus', 'nuclear_envelope', 'npc', 'chromatin',
@@ -504,8 +508,10 @@ def main(work=None):
     ttk.Label(cp, text='MissAlignment').grid(row=1, column=0, sticky='w', pady=2)
     ttk.Combobox(cp, textvariable=var['missalignment'], values=MISSALIGN, width=16, state='readonly').grid(
         row=1, column=1, sticky='w')
-    ttk.Label(cp, text='pretrained: better alignment, about +2 h GPU', style='Hint.TLabel').grid(
-        row=1, column=2, columnspan=2, sticky='w', padx=(10, 0))
+    ma_hint = ttk.Label(cp, text=MISSALIGN_HELP.get(var['missalignment'].get(), ''), style='Hint.TLabel')
+    ma_hint.grid(row=1, column=2, columnspan=2, sticky='w', padx=(10, 0))
+    var['missalignment'].trace_add('write', lambda *a: ma_hint.config(
+        text=MISSALIGN_HELP.get(var['missalignment'].get(), '')))
     ttk.Label(cp, text='Denoise').grid(row=2, column=0, sticky='w', pady=2)
     ttk.Combobox(cp, textvariable=var['denoise'], values=DENOISE, width=16, state='readonly').grid(
         row=2, column=1, sticky='w')

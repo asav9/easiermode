@@ -23,7 +23,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ENV = 'easiermode'
 STEPS = (('get', 'easiermode folder', 'cloned from GitHub if new; seconds'),
          ('env', 'easiermode and its conda environment', 'about 1 GB, 3 min'),
-         ('tools', 'the tools (all six, listed above)', 'about 35 GB, 30-60 min'),
+         ('tools', 'the tools (all six, listed below)', 'about 35 GB, 30-60 min'),
          ('connect', 'write your easiermode settings', 'seconds'))
 MARKS = (('== get easiermode', 'get'), ('== 1/3', 'env'), ('== 2/3', 'tools'), ('== 3/3', 'connect'))
 SITES = (('workstation', 'Workstation'), ('hpc', 'HPC (Slurm)'))
@@ -264,7 +264,7 @@ def build(root, nb, tk, ttk, messagebox, filedialog):
         inner.pack(fill='both', expand=expand, padx=14, pady=(0, 8))
         return top, inner
 
-    # -- card 0: the tools in use now --
+    # -- card 0: the tools in use now (moved to the bottom of the tab at the end of build) --
     _, c0 = card('Tools in use now')
     inuse = tk.StringVar(value='')
     inuse_v = tk.StringVar(value='')
@@ -601,6 +601,9 @@ def build(root, nb, tk, ttk, messagebox, filedialog):
     show_state()
     set_busy(False)
     root.after(200, describe)
+
+    c0.master.pack_forget()                     # "Tools in use now" goes to the bottom of the tab
+    c0.master.pack(fill='x', pady=4)
 
     def stop_on_close():
         pr = run['proc']

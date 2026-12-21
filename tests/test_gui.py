@@ -138,3 +138,8 @@ def test_dry_run_result_and_cost_are_read():
     assert gui.dry_run_ok(ok) and gui.cost_lines(ok) == ['cost: GPU [0]; IceCream about 4 min per tomogram']
     assert not gui.dry_run_ok('ERROR: no tomograms\nRESULT: dry-run. Nothing was run.\n')
     assert not gui.dry_run_ok('RESULT: done\n') and not gui.dry_run_ok('')
+
+
+def test_missalignment_train_is_offered():
+    assert gui.MISSALIGN == ('off', 'pretrained', 'train')
+    assert all(m in gui.MISSALIGN_HELP for m in gui.MISSALIGN)
