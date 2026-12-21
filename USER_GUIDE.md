@@ -240,6 +240,9 @@ It makes the `easiermode` conda env (or re-links an existing one), installs the 
 skipped, so after an error fix the cause and run the same line again. Expect at the end `Done. easiermode is
 installed and connected to its tools.` Then `conda activate easiermode` and `easiermode gui` (or section 4).
 HPC batch-job users still do 3f once. The sections below are the same steps one by one.
+The same with buttons, in a window (a desktop, or an Open OnDemand interactive desktop): `bash
+~/easiermode/scripts/setup_gui.sh` ("Check", then "Install"; each step's progress at the bottom). It needs only
+conda. Later it is also the Setup tab of `easiermode gui`.
 
 On the HPC first log in: `ssh <user name>@<cluster login host>`.
 

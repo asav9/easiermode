@@ -23,6 +23,7 @@ line below:
 bash <easiermode>/scripts/easy_install.sh            # checks, changes nothing
 bash <easiermode>/scripts/easy_install.sh --apply    # does it; add --tools <folder> to use your lab's tools
 ```
+With a desktop, the same with buttons: `bash <easiermode>/scripts/setup_gui.sh`.
 Then go to step 3. The rest of steps 1 and 2 is the same, one command at a time.
 
 Using your lab's easiermode folder: skip the `git clone` line. Otherwise get easiermode first, into a folder with

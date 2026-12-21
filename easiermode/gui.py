@@ -2,7 +2,8 @@
 # Copyright (C) 2026 Van Andel Institute. Free software under the GNU GPL v3 or later: see LICENSE and NOTICE.md.
 """easiermode gui: a small window that writes the easiermode commands for you and shows the progress of a project.
 
-The Project tab only builds the commands (to copy into a terminal). The Post tab runs easiermode post (denoise,
+The Setup tab installs easiermode's tools and connects them (easiermode/setup_gui.py; it also opens alone, before
+anything is installed: scripts/setup_gui.sh). The Project tab only builds the commands (to copy into a terminal). The Post tab runs easiermode post (denoise,
 segment) and destripe on a finished project: a dry-run first, then, after you confirm, the same commands with
 --apply, as children of the window (closing it stops them; finished tomograms are kept). The Progress tab only
 runs `easiermode status` (reads folder listings and logs). A plain desktop window (Tkinter,
@@ -345,6 +346,58 @@ def main(work=None):
         from_text()
         return box
 
+    def progress_panel(parent, row, cols):
+        """A compact progress view (overall bar + stages of `easiermode status`) at the bottom of a tab.
+        Returns (refresh, follow): follow(True) refreshes every AUTO_REFRESH_S while a run goes on."""
+        head = ttk.Frame(parent)
+        head.grid(row=row, column=0, columnspan=cols, sticky='we', pady=(6, 0))
+        ttk.Label(head, text='Progress', font=('TkDefaultFont', 10, 'bold')).pack(side='left')
+        bar = ttk.Progressbar(head, maximum=100, length=300)
+        bar.pack(side='left', padx=8)
+        note = tk.StringVar(value='')
+        ttk.Label(head, textvariable=note, foreground='gray40').pack(side='left')
+        ttk.Button(head, text='Refresh', command=lambda: refresh()).pack(side='right')
+        tv = ttk.Treeview(parent, columns=('state', 'pct', 'detail'), height=5)
+        for c, t, w in (('#0', 'stage', 240), ('state', 'state', 90), ('pct', '%', 50), ('detail', 'detail', 460)):
+            tv.heading(c, text=t)
+            tv.column(c, width=w, anchor='e' if c == 'pct' else 'w')
+        tv.grid(row=row + 1, column=0, columnspan=cols, sticky='we', pady=(2, 0))
+        st = {'busy': False, 'follow': False}
+
+        def refresh():
+            work = var['work'].get().strip()
+            if st['busy'] or not work or not os.path.isfile(os.path.join(work, 'easiermode.yaml')):
+                return
+            st['busy'] = True
+            note.set('reading ...')
+
+            def job():
+                rows = parse_status(run_status(work)) + output_rows(work)
+                root.after(0, show, rows)
+            threading.Thread(target=job, daemon=True).start()
+
+        def show(rows):
+            import time
+            st['busy'] = False
+            tv.delete(*tv.get_children())
+            for stage, state, detail, pc in rows:
+                tv.insert('', 'end', text=stage, values=(state, '' if pc is None else pc, detail))
+            o = overall(rows)
+            bar['value'] = o or 0
+            note.set(('overall %s%%, ' % o if o is not None else '') + 'updated %s' % time.strftime('%H:%M:%S'))
+
+        def tick():
+            if st['follow']:
+                refresh()
+                root.after(AUTO_REFRESH_S * 1000, tick)
+
+        def follow(on):
+            was, st['follow'] = st['follow'], on
+            if on and not was:
+                root.after(AUTO_REFRESH_S * 1000, tick)
+            refresh()
+        return refresh, follow
+
     # ---------------- Project tab ----------------
     pf = ttk.Frame(nb, padding=8)
     nb.add(pf, text='Project: make the commands')
@@ -510,9 +563,10 @@ def main(work=None):
     ttk.Entry(which, textvariable=var['p_ts'], width=40).pack(side='left')
     qb = ttk.Frame(qf)
     qb.grid(row=8, column=0, columnspan=4, sticky='w', pady=(8, 4))
-    pout = tk.Text(qf, height=14, wrap='word', font=('TkFixedFont', 10))
+    pout = tk.Text(qf, height=12, wrap='word', font=('TkFixedFont', 10))
     pout.grid(row=9, column=0, columnspan=4, sticky='nsew')
     qf.rowconfigure(9, weight=1)
+    post_refresh, post_follow = progress_panel(qf, 10, 4)       # progress at the bottom of the tab
     run = {'proc': None, 'dry': None}         # dry: (commands, work) of the last dry-run that ended well
 
     def pvals():
@@ -566,10 +620,13 @@ def main(work=None):
                     break
             root.after(0, done, cmds, w, apply, text, code)
         set_busy(True)
+        if apply:
+            post_follow(True)
         threading.Thread(target=job, daemon=True).start()
 
     def done(cmds, w, apply, text, code):
         set_busy(False)
+        post_follow(False)
         if apply:
             say('== finished with exit code %d ==\n' % code)
             run['dry'] = None
@@ -640,10 +697,12 @@ def main(work=None):
 
     def on_close():
         pr = run['proc']
-        if pr and pr.poll() is None:
+        if (pr and pr.poll() is None) or setup_busy():
             if not messagebox.askokcancel('Quit?', 'A command is still running. Quit and stop it?'):
                 return
-            pr.terminate()
+            if pr and pr.poll() is None:
+                pr.terminate()
+            setup_stop()
         root.destroy()
     root.protocol('WM_DELETE_WINDOW', on_close)
 
@@ -716,7 +775,16 @@ def main(work=None):
     if work:
         var['work'].set(os.path.abspath(os.path.expanduser(work)))
         load_existing()
-    nb.bind('<<NotebookTabChanged>>', lambda e: refresh() if nb.index('current') == 2 else
-            on_post_tab() if nb.index('current') == 1 else None)
+    from . import setup_gui
+    setup_stop, setup_busy = setup_gui.build(root, nb, tk, ttk, messagebox, filedialog)   # last tab
+
+    def tab_changed(e):
+        i = nb.index('current')
+        if i == 2:
+            refresh()
+        elif i == 1:
+            on_post_tab()
+            post_refresh()
+    nb.bind('<<NotebookTabChanged>>', tab_changed)
     root.mainloop()
     return 0

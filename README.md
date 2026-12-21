@@ -30,6 +30,9 @@ bash ~/easiermode/scripts/easy_install.sh --apply
 ```
 
 The second line only checks and shows the plan; the third does it (up to about 1 h, keep the terminal open).
+Prefer a window (a desktop, or an Open OnDemand interactive desktop on an HPC)? After the `git clone` line,
+`bash ~/easiermode/scripts/setup_gui.sh` opens the same install with buttons ("Check", then "Install") and
+shows each step's progress at the bottom; it needs only conda, nothing else installed yet.
 Your lab already has a tool install? Add `--tools <its tools folder>` to both lines: then it takes about 3
 minutes and installs nothing big. Steps already done are skipped, so after an error fix the cause and run the
 same line again. When it says `Done`, start with:
@@ -282,7 +285,7 @@ Two commands are all most people need:
 |---|---|
 | `run` | everything from the raw data: settings, links, gain, reconstruction, validation, then denoise/segment if asked; run it again after a change and it redoes only what the change needs |
 | `post` | on tomograms that exist: validate, denoise (`--method` iso, ddw, n2n or cryocare), segment |
-| `gui` | a window: fill in the folders, optics, denoise and segmentation, and it writes the `run`/`post` commands to copy; its Post tab dry-runs and then runs denoise / segment / destripe on a finished project (after you confirm); its Progress tab shows how far a project is ( needs a desktop, e.g. an Open OnDemand interactive desktop on an HPC; `--work <folder>` opens a project) |
+| `gui` | a window: fill in the folders, optics, denoise and segmentation, and it writes the `run`/`post` commands to copy; its Post tab dry-runs and then runs denoise / segment / destripe on a finished project (after you confirm), with the project's progress at the bottom; its Progress tab shows how far a project is; its Setup tab installs the tools and connects them (also alone before anything is installed: `bash scripts/setup_gui.sh`) ( needs a desktop, e.g. an Open OnDemand interactive desktop on an HPC; `--work <folder>` opens a project) |
 | `destripe` | remove horizontal bands (slow brightness changes along Y, the same in every Z) from denoised or raw tomograms into `<folder>_destriped/` (CPU) |
 
 The other commands are the parts of `run`; you need them only to do one part by hand.

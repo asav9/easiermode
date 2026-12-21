@@ -8,6 +8,7 @@
 # Options (normally none):
 #   --tools <folder>    use a tool install that exists already (e.g. your lab's) instead of <repo>/tools
 #   --no-missalignment  install the tools without MissAlignment (11 GB less)
+#   --conda <conda.sh>  <conda>/etc/profile.d/conda.sh (default: the conda of this terminal)
 #
 # Needs: conda (conda --version works), internet, about 40 GB free next to the repo, and, only when the tools are
 # installed here, a GPU (a workstation, or on an HPC an interactive GPU session). Details: USER_GUIDE.md section 3.
@@ -16,13 +17,14 @@
 set -Eeuo pipefail
 
 REPO="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
-APPLY=0; TOOLS=; TOOLS_ARGS=()
+APPLY=0; TOOLS=; TOOLS_ARGS=(); CONDA_SH=
 while [ $# -gt 0 ]; do
   case "$1" in
     --apply) APPLY=1 ;;
     --tools) TOOLS="$2"; shift ;;
     --no-missalignment) TOOLS_ARGS+=(--no-missalignment) ;;
-    -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
+    --conda) CONDA_SH="$2"; shift ;;
+    -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
     *) echo "unknown option: $1 (see: bash $0 --help)"; exit 2 ;;
   esac
   shift
@@ -38,8 +40,8 @@ echo "   tools : $TOOLS"
 echo
 
 # conda
-CONDA_SH=
-if [ -n "${CONDA_EXE:-}" ]; then CONDA_SH="$(dirname "$(dirname "$CONDA_EXE")")/etc/profile.d/conda.sh"
+if [ -n "$CONDA_SH" ]; then :
+elif [ -n "${CONDA_EXE:-}" ]; then CONDA_SH="$(dirname "$(dirname "$CONDA_EXE")")/etc/profile.d/conda.sh"
 elif command -v conda >/dev/null 2>&1; then CONDA_SH="$(conda info --base)/etc/profile.d/conda.sh"; fi
 if [ -z "$CONDA_SH" ] || [ ! -f "$CONDA_SH" ]; then
   echo "STOP: conda was not found in this terminal. Install or load it first (USER_GUIDE.md 3a), then run this again."
