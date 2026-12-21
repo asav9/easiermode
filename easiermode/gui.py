@@ -383,10 +383,10 @@ def main(work=None):
         t.pack(fill='both', expand=True)
         return t
 
-    def progress_panel(body, height=4):
+    def progress_panel(body, height=8):
         """The project's progress as a card at the bottom of a tab (bar + percent + stages of `easiermode status`).
         Returns (refresh, follow): follow(True) refreshes every AUTO_REFRESH_S while a run goes on."""
-        head, inner = card(body, 'Progress')
+        head, inner = card(body, 'Progress', expand=True)     # takes the room left, with the output box
         pct = tk.StringVar(value='-- %')
         note = tk.StringVar(value='')
         auto = tk.BooleanVar(value=False)
@@ -401,7 +401,10 @@ def main(work=None):
         for c, t, w in (('#0', 'stage', 240), ('state', 'state', 90), ('pct', '%', 50), ('detail', 'detail', 460)):
             tv.heading(c, text=t)
             tv.column(c, width=w, anchor='e' if c == 'pct' else 'w')
-        tv.pack(fill='x')
+        sb = ttk.Scrollbar(inner, orient='vertical', command=tv.yview)
+        tv.configure(yscrollcommand=sb.set)
+        sb.pack(side='right', fill='y')
+        tv.pack(side='left', fill='both', expand=True)
         st = {'busy': False, 'follow': False}
 
         def refresh():
@@ -516,7 +519,7 @@ def main(work=None):
     bh, cc = card(pbody, 'Commands', expand=True)
     btn = ttk.Frame(bh)
     btn.pack(side='right')
-    out = dark_text(cc, 6)
+    out = dark_text(cc, 5)
     proj_refresh, _ = progress_panel(pbody)              # the project's progress, at the bottom
 
     def show_commands():
@@ -607,7 +610,7 @@ def main(work=None):
     ttk.Entry(which, textvariable=var['p_ts'], width=40).pack(side='left')
     qb = ttk.Frame(qh)
     qb.pack(side='right')
-    pout = dark_text(cr, 6)
+    pout = dark_text(cr, 5)
     post_refresh, post_follow = progress_panel(qbody)    # progress at the bottom of the tab
     run = {'proc': None, 'dry': None}         # dry: (commands, work) of the last dry-run that ended well
 

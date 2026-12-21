@@ -109,6 +109,19 @@ def default_folder(home=None):
     return REPO
 
 
+def other_tools(folder, home=None):
+    """The finished tool install your settings use, when it is NOT <folder>/tools and <folder> (an easiermode folder)
+    has no tools of its own (e.g. your lab's install): then Check/Install only re-connect to it. Else None."""
+    linked = settings_tools(home)
+    folder = os.path.abspath(os.path.expanduser(folder or REPO))
+    tools = os.path.join(folder, 'tools')
+    if (linked and os.path.isfile(os.path.join(linked, 'VERSIONS.txt')) and is_easiermode(folder)
+            and not os.path.isfile(os.path.join(tools, 'VERSIONS.txt'))
+            and os.path.realpath(linked) != os.path.realpath(tools)):
+        return linked
+    return None
+
+
 def state(folder, environ=None, home=None):
     """{step: (state, detail)} of what is there already; state: done | pending | missing | problem."""
     base = find_conda(environ, home)
@@ -122,11 +135,15 @@ def state(folder, environ=None, home=None):
     else:
         get = ('pending', 'will be cloned from GitHub into %s' % folder)
     linked = settings_tools(home)
+    other = other_tools(folder, home)
+    if other:                           # connected to another finished install: keep using it
+        tools = other
     return {'conda': ('done', 'using the conda in %s' % base) if base else
             ('missing', 'no conda found: install Miniforge first (USER_GUIDE.md 3a), then open this again'),
             'get': get,
             'env': ('done', env) if env else ('pending', 'will be made from environment.yml'),
-            'tools': ('done', versions_text(tools)) if os.path.isfile(os.path.join(tools, 'VERSIONS.txt'))
+            'tools': ('done', 'in use: %s (%s)' % (tools, versions_text(tools))) if other else
+            ('done', versions_text(tools)) if os.path.isfile(os.path.join(tools, 'VERSIONS.txt'))
             else ('pending', 'installed fresh into %s' % tools),
             'connect': ('done', 'your settings use %s' % linked) if linked and os.path.realpath(linked) ==
             os.path.realpath(tools) else ('pending', 'tells easymode where AreTomo3 is, then easiermode setup')}
@@ -151,14 +168,16 @@ def machine(environ=None):
     return site, gpu or 'no GPU', note
 
 
-def command(folder, no_ma=False, apply=False, conda_base=None, site=None):
-    """argv of scripts/easy_install.sh for these settings."""
+def command(folder, no_ma=False, apply=False, conda_base=None, site=None, tools=None):
+    """argv of scripts/easy_install.sh for these settings (tools: a finished tool install to use instead)."""
     a = ['bash', os.path.join(REPO, 'scripts', 'easy_install.sh')]
     if apply:
         a.append('--apply')
     a += ['--folder', os.path.abspath(os.path.expanduser(folder or REPO))]
     if site:
         a += ['--site', site]
+    if tools:
+        a += ['--tools', tools]
     if no_ma:
         a.append('--no-missalignment')
     if conda_base:
@@ -293,8 +312,13 @@ def build(root, nb, tk, ttk, messagebox, filedialog):
         if s['conda'][0] != 'done':             # this window runs on conda's Python, so this is rare
             note.set(s['conda'][1])
         f = os.path.abspath(os.path.expanduser(folder.get().strip() or REPO))
-        hint.set('tools: %s  (about 35 GB; on the HPC: storage the compute nodes can see). A new folder: '
-                 'easiermode is cloned into it.' % os.path.join(f, 'tools'))
+        other = other_tools(f)
+        if other:
+            hint.set('tools: your settings use %s, so it is kept (Check/Install only re-connect). To install new '
+                     'tools instead, give a new (empty) folder.' % other)
+        else:
+            hint.set('tools: %s  (about 35 GB; on the HPC: storage the compute nodes can see). A new folder: '
+                     'easiermode is cloned into it.' % os.path.join(f, 'tools'))
         return s
 
     def settings():
@@ -308,7 +332,8 @@ def build(root, nb, tk, ttk, messagebox, filedialog):
             say('\n'.join(bad) + '\n')
             status.set('Fix this first: ' + bad[0])
             return
-        argv = command(folder.get().strip(), no_ma.get(), apply, find_conda())   # workstation/hpc: found by itself
+        argv = command(folder.get().strip(), no_ma.get(), apply, find_conda(),
+                       tools=other_tools(folder.get().strip()))   # workstation/hpc: found by itself
         say('$ %s\n' % ' '.join(argv))
         set_busy(True)
         status.set('Installing ... (keep this window open)' if apply else 'Checking ...')

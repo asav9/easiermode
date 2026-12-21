@@ -66,3 +66,21 @@ def test_step_markers():
                        ('== 3/3 connect\n', 'connect')):
         st = sg.step_of(line, st)
         assert st == want
+
+
+def test_tools_in_another_folder_are_kept(tmp_path):
+    folder = tmp_path / 'easiermode'
+    _repo(folder)
+    lab = tmp_path / 'lab_tools'
+    (lab / 'envs' / 'easymode').mkdir(parents=True)
+    (lab / 'VERSIONS.txt').write_text('warp 2\n')
+    (tmp_path / '.easiermode').mkdir()
+    (tmp_path / '.easiermode' / 'settings.yaml').write_text('envs:\n  easymode: %s/envs/easymode\n' % lab)
+    assert sg.other_tools(str(folder), str(tmp_path)) == str(lab)
+    s = sg.state(str(folder), {'PATH': ''}, str(tmp_path))
+    assert s['tools'][0] == 'done' and str(lab) in s['tools'][1] and s['connect'][0] == 'done'
+    assert sg.other_tools(str(tmp_path / 'new'), str(tmp_path)) is None      # a new folder: fresh tools
+    (folder / 'tools').mkdir()
+    (folder / 'tools' / 'VERSIONS.txt').write_text('x')
+    assert sg.other_tools(str(folder), str(tmp_path)) is None                # its own tools win
+    assert sg.command(str(folder), tools=str(lab))[-2:] == ['--tools', str(lab)]
