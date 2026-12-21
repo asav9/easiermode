@@ -116,7 +116,7 @@ easiermode run --src <raw data folder> --work <working folder> --apix 0.925 --do
 | Option | Default | What it does |
 |---|---|---|
 | `--thickness <A>` | 3000 | tomogram thickness (e.g. 2000 for a thin lamella, 5000 for a thick sample). Lamella pretilt is not corrected, so a lamella lies tilted and needs extra room: check an XZ slice |
-| `--denoise iso` | off | denoise after the reconstruction: `iso` (distilled from IsoNet2, fills the missing wedge; recommended), `ddw` (distilled from DeepDeWedge, also fills the wedge), `n2n` (noise2noise, denoising only) or `cryocare` (cryoCARE trained on this dataset's half tomograms: about 1 h of GPU once, sharper on thick samples; needs the cryoCARE env, `scripts/install_cryocare.sh`) |
+| `--denoise iso` | off | denoise after the reconstruction: `iso` (distilled from IsoNet2, fills the missing wedge; recommended), `ddw` (distilled from DeepDeWedge, also fills the wedge), `n2n` (noise2noise, denoising only) or `cryocare` (cryoCARE trained on this dataset's half tomograms: about 1 h of GPU once, sharper on thick samples; needs the cryoCARE env, `scripts/install_cryocare.sh`) or `icecream` (IceCream trained on this dataset: also fills the missing wedge, sharpest membranes, but smooths away part of the fine detail; about 11.5 h of GPU once on 1 GPU, half on 2; needs `scripts/install_icecream.sh`) |
 | `--missalignment pretrained` | off | better tilt-series alignment with MissAlignment (+ about 3 min per tilt series) |
 | `--segment membrane,ribosome` | off | segment these easymode features after the reconstruction |
 | `--tilt-axis <deg>` | -84.2 (Krios + K3) | needed for data from another microscope or camera: ask your facility, or use `--tilt-axis measure` (AreTomo3 measures it on a few tilt series, prints it and stops; then run again with that value). `init`/`run` stop and ask for it when the mdocs look like another microscope |
@@ -141,6 +141,7 @@ easiermode status --config <working folder>/easiermode.yaml
 | `warp_tiltseries/reconstruction/` | the tomograms (`<tilt series>_10.00Apx.mrc`) |
 | `denoised_iso/` | denoised tomograms (with `--denoise iso`) |
 | `cryocare/` | with `--denoise cryocare`: the trained model (`model/cryocare.tar.gz`, reused by later runs), its settings and logs |
+| `icecream/` | with `--denoise icecream`: the trained model (`model/`, checkpoints every 5000 iterations), tilt angles (`angles/*.tlt`), settings and logs |
 | `segmented/` | segmentations (with `--segment`) |
 | `validation/report.html` | a report per tilt series; `validation/pass_list.txt` lists the ones that passed every check |
 | `easiermode_recon_<time>.log` | the full log of each run |

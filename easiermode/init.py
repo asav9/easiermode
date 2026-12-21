@@ -303,8 +303,8 @@ def run_init(src, work, name=None, raw_root=None, site=None, apply=False, missal
         keep = os.path.abspath(os.path.expanduser(keep))
         if not os.path.isfile(keep):
             problems.append('--keep file not found: %s' % keep)
-    if denoise is not None and denoise not in ('off', 'iso', 'ddw', 'n2n', 'cryocare'):
-        problems.append('--denoise must be off, iso, ddw, n2n or cryocare (not %s)' % denoise)
+    if denoise is not None and denoise not in ('off', 'iso', 'ddw', 'n2n', 'cryocare', 'icecream'):
+        problems.append('--denoise must be off, iso, ddw, n2n, cryocare or icecream (not %s)' % denoise)
     if segment is not None:
         segment = [f.strip() for f in str(segment).split(',') if f.strip()]
         segment = None if segment in ([], ['off']) else segment

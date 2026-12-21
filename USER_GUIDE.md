@@ -166,6 +166,12 @@ Denoise (on the finished tomograms; about 3 min per tomogram with tta 4; easymod
   part of a new install_tools.sh install) and `recon.halfmaps: true` (the default). To train on the tilt series
   that show what you care about (e.g. myelin), list them in easiermode.yaml on one line:
   `cryocare_train: [TS_6_ts_004, TS_6_ts_008]` under `denoise:`; a changed list trains a new model.
+- `icecream`: IceCream, TRAINED on this dataset's odd/even half tomograms and Warp's tilt angles (up to 5 tilt
+  series, picked like cryoCARE's; or `icecream_train: [...]`). Removes noise AND fills the missing wedge: the
+  sharpest membranes and the best XZ view of all methods here. But it also smooths away part of the real fine
+  detail (cytoplasm), so use it for viewing and figures and cryoCARE for anything quantitative (test on thick
+  brain lamellae, 2026-12). Slow: training about 11.5 h on one GPU (it uses every GPU; 2 GPUs about half), then
+  about 4 min per tomogram per GPU. Needs the IceCream env (scripts/install_icecream.sh).
 Denoised maps are for viewing, picking and segmentation; do subtomogram averaging on the raw tomograms.
 
 Segment (on the tomograms; about 1-3 min per tomogram per feature; pretrained easymode networks; writes one 3D

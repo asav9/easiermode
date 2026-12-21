@@ -141,6 +141,7 @@ echo "   2. envs/easymode        easymode $EM_VER, TensorFlow $TF_VER           
 echo "   3. AreTomo3/            AreTomo3 2.2.2 binary + its libraries (CUDA 12.8 runtime, cuFFT, libtiff...) + wrapper  ~0.3 GB"
 [ $MA = 1 ] && echo "   4. envs/miss-alignment  miss-alignment $MA_VER, torch $TORCH_VER, torch-projectors cu129  ~11 GB (+ pretrained models ~30 MB in <repo>/models)"
 echo "   4b. envs/cryocare       cryoCARE 0.2.2, TensorFlow $TF_VER (denoise.method: cryocare)  ~5 GB"
+echo "   4c. envs/icecream       IceCream 0.4.0, torch 2.8.0 (denoise.method: icecream)  ~8 GB"
 echo "   5. VERSIONS.txt, logs/  (what was installed, full install logs)"
 echo "   Then (by hand, see the end): easiermode setup per user, easiermode wrapper patch once, chmod read-only."
 if [ $APPLY = 0 ]; then echo; echo "Dry-run only. Nothing changed. Run again with --apply to install."; exit 0; fi
@@ -256,6 +257,9 @@ fi
 step "4b/5 cryoCARE" "$L/cryocare.log"
 bash "$REPO/scripts/install_cryocare.sh" --root "$ROOT" --conda "$CONDA_SH" --apply
 
+step "4c/5 IceCream" "$L/icecream.log"
+bash "$REPO/scripts/install_icecream.sh" --root "$ROOT" --conda "$CONDA_SH" --apply
+
 step "5/5 VERSIONS.txt"
 OVR=
 [ -n "${CONDA_OVERRIDE_CUDA+x}" ] && OVR=" (CONDA_OVERRIDE_CUDA=$CONDA_OVERRIDE_CUDA)"
@@ -266,6 +270,7 @@ OVR=
   echo "AreTomo3        2.2.2 (07-11-2025)"
   [ $MA = 1 ] && echo "miss-alignment  $("$E/miss-alignment/bin/pip" show miss-alignment | awk '/^Version/{print $2}')  (torch $TORCH_VER)"
   echo "cryoCARE        $("$E/cryocare/bin/pip" show cryoCARE | awk '/^Version/{print $2}')  (tensorflow $TF_VER)"
+  echo "IceCream        $("$E/icecream/bin/pip" show icecream | awk '/^Version/{print $2}')  (torch 2.8.0)"
   echo "envs: easymode=$E/easymode warp=$E/warp missalignment=$E/miss-alignment aretomo3=$ROOT/AreTomo3/AreTomo3"
 } > "$ROOT/VERSIONS.txt"
 trap - ERR INT

@@ -1,0 +1,143 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Van Andel Institute. Free software under the GNU GPL v3 or later: see LICENSE and NOTICE.md.
+"""denoise.method icecream: IceCream trained on the dataset's own odd/even half tomograms and Warp's tilt angles."""
+
+import glob
+import json
+import os
+import subprocess
+
+from easiermode import icecream, post
+
+RAW = os.path.join('warp_tiltseries', 'reconstruction')
+XML = ('<TiltSeries><Angles>-60.01\n-57.00\n-54.01\n0.00\n</Angles>'
+       '<UseTilt>False\nTrue\nTrue\nTrue\n</UseTilt></TiltSeries>')
+
+
+def _tomos(tmp_path, names, halves=True, xml=True):
+    r = tmp_path / RAW
+    for sub in ([''] + (['even', 'odd'] if halves else [])):
+        (r / sub).mkdir(parents=True, exist_ok=True)
+        for n in names:
+            (r / sub / ('%s_10.00Apx.mrc' % n)).write_text('x')
+    for n in names:
+        if xml:
+            (tmp_path / 'warp_tiltseries' / ('%s.xml' % n)).write_text(XML)
+
+
+def _env(tmp_path):
+    e = tmp_path / 'envs' / 'icecream' / 'bin'
+    e.mkdir(parents=True)
+    (e / 'icecream').write_text('')
+    (tmp_path / 'envs' / 'easymode').mkdir(exist_ok=True)
+    return str(tmp_path / 'envs' / 'icecream')
+
+
+def _cfg(tmp_path, **envs):
+    return {'project': {'work': str(tmp_path)}, 'recon': {'tomo_apix': 10.0},
+            'denoise': {'enabled': True, 'method': 'icecream'}, 'envs': envs}
+
+
+def test_env_is_found_next_to_the_easymode_env(tmp_path):
+    env = _env(tmp_path)
+    resolve = lambda x: x if x and os.path.isdir(x) else None
+    assert icecream.find_env(_cfg(tmp_path, easymode=str(tmp_path / 'envs' / 'easymode')), resolve)[0] == env
+
+
+def test_angles_are_the_tilts_warp_used(tmp_path):
+    _tomos(tmp_path, ['TS_1'])
+    paths, bad = icecream.write_angles(str(tmp_path), RAW, ['TS_1_10.00Apx.mrc', 'TS_2_10.00Apx.mrc'])
+    assert open(paths['TS_1_10.00Apx.mrc']).read().split() == ['-57.00', '-54.01', '0.00']
+    assert [b[0] for b in bad] == ['TS_2_10.00Apx.mrc']
+
+
+def test_iterations_are_divided_by_the_gpus():
+    assert icecream.iterations(1) == 50000 and icecream.iterations(2) == 25000 and icecream.iterations(3) == 15000
+    assert icecream.iterations(8, 20000) == 2000 and icecream.iterations(1, 1000) == 1000
+
+
+def test_predict_runs_one_process_per_gpu_in_one_activated_shell(tmp_path):
+    cmd = icecream.parallel_command([('echo a', 'a.log'), ('echo b', 'b.log')])
+    assert cmd.startswith('{ ') and cmd.endswith('exit $rc; }')
+    out = subprocess.run(['bash', '-c', 'cd %s && %s' % (tmp_path, cmd)])
+    assert out.returncode == 0 and open(tmp_path / 'a.log').read() == 'a\n' and open(tmp_path / 'b.log').read() == 'b\n'
+    bad = icecream.parallel_command([('true', 'a.log'), ('exit 3', 'b.log')])
+    assert subprocess.run(['bash', '-c', 'cd %s && %s' % (tmp_path, bad)]).returncode == 3
+    assert icecream.split(list('abcde'), 2) == [['a', 'c', 'e'], ['b', 'd']]
+
+
+class _Runner:
+    def __init__(self, work):
+        self.work, self.cmds, self.said = work, [], []
+
+    def say(self, m=''):
+        self.said.append(m)
+
+    def run(self, cmd, **k):
+        self.cmds.append(cmd)
+        if ' train ' in cmd:
+            conf = json.load(open(cmd.split('--config ')[1].split()[0]))
+            md = conf['data']['save_dir']
+            os.makedirs(os.path.join(md, 'model'), exist_ok=True)
+            open(os.path.join(md, 'config.json'), 'w').write('{}')
+            open(os.path.join(md, 'model', 'model_iteration_25000.pt'), 'w').close()
+            rd = md
+            os.makedirs(rd, exist_ok=True)
+            for e in conf['data']['tomo0']:
+                s = os.path.basename(e)[:-4]
+                open(os.path.join(rd, '%s_%s_icecream.mrc' % (s, s)), 'w').close()
+        if ' predict ' in cmd:
+            out = cmd.split('--save-dir-reconstructions ')[1].split()[0].strip("'")
+            os.makedirs(out, exist_ok=True)
+            for part in cmd.split(' predict ')[1:]:
+                part = part.split(' > ')[0]
+                assert ' --tomo1 ' in part and '--tomo0 \'' in part
+                evs = [x.split()[0] for x in part.split('--tomo0 ')[1:]]
+                for e in evs:
+                    s = os.path.basename(e.strip("'"))[:-4]
+                    open(os.path.join(out, '%s_%s_icecream.mrc' % (s, s)), 'w').close()
+        return 0, ''
+
+
+def test_run_trains_on_all_gpus_then_predicts_the_rest_split_over_gpus(tmp_path):
+    names = ['TS_%d' % i for i in range(1, 9)]
+    _tomos(tmp_path, names)
+    w = str(tmp_path)
+    p = {'work': w, 'raw_dir': RAW, 'patterns': ['*_10.00Apx.mrc'],
+         'denoise': {'output': 'denoised_icecream', 'overwrite': False}}
+    r = _Runner(w)
+    assert icecream.run(p, r, [0, 1]) == 0
+    train = [c for c in r.cmds if ' train ' in c]
+    assert len(train) == 1 and '--device 0,1' in train[0]
+    conf = json.load(open(os.path.join(w, 'icecream', 'train_config.yaml')))
+    assert len(conf['data']['tomo0']) == 5 and conf['train_params']['iterations'] == 25000
+    assert conf['data']['angles'][0].endswith('TS_1.tlt')
+    pred = [c for c in r.cmds if ' predict ' in c]
+    assert len(pred) == 1 and '--device 0' in pred[0] and '--device 1' in pred[0]   # 3 left, both GPUs at once
+    assert sorted(os.listdir(os.path.join(w, 'denoised_icecream'))) == ['%s_10.00Apx.mrc' % n for n in names]
+    assert not glob.glob(os.path.join(w, 'icecream', 'predict_tmp'))
+    _tomos(tmp_path, ['TS_9'])                    # a new tilt series later: no training, predict only TS_9
+    r = _Runner(w)
+    assert icecream.run(p, r, [0, 1]) == 0
+    assert len(r.cmds) == 1 and ' predict ' in r.cmds[0] and '--device 1' not in r.cmds[0]
+    p['denoise']['icecream_train'] = ['TS_2', 'TS_3']     # another training set: new model, new folder
+    r = _Runner(w)
+    assert icecream.run(p, r, [0]) == 0
+    assert p['denoise']['output'] == 'denoised_icecream_2' and [x for x in os.listdir(os.path.join(w, 'icecream'))
+                                                              if x.startswith('model_')]
+
+
+def test_plan_shows_icecream_and_its_cost(tmp_path):
+    _tomos(tmp_path, ['TS_1'])
+    cfg = _cfg(tmp_path, easymode=str(tmp_path / 'envs' / 'easymode'))
+    (tmp_path / 'envs' / 'easymode').mkdir(parents=True)
+    p, problems, _ = post.plan(cfg, lambda *a: None, gpu_check=False)
+    assert any('IceCream env not found' in x for x in problems)
+    _env(tmp_path)
+    lines = []
+    cfg['denoise']['icecream_train'] = 'TS_1'
+    p, problems, _ = post.plan(cfg, lines.append, gpu_check=False)
+    assert not problems and p['denoise']['output'] == 'denoised_icecream'
+    assert any('IceCream: train a model on 1 tilt series' in x and 'denoise.icecream_train' in x for x in lines)
+    cfg['denoise']['icecream_iterations'] = 10
+    assert post.plan(cfg, lines.append, gpu_check=False)[1]
