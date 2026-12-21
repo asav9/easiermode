@@ -9,7 +9,13 @@ from Warp's odd/even half tomograms and the tilt angles Warp used.
                or the ones in denoise.icecream_train. All GPUs at once (IceCream's own DDP); the iterations are
                divided by the number of GPUs, as the IceCream authors recommend (50000 on 1 GPU = 25000 on 2).
   3. predict   icecream predict, one process per GPU, each on its share of the tomograms not denoised yet
-               -> <work>/denoised_icecream/<same file name as the tomogram>
+               -> <work>/denoised_icecream/<same file name as the tomogram>. Run through <work>/icecream/
+               predict_smooth.py (SMOOTH_SCRIPT): IceCream predicts 72-voxel cubes every 36 voxels and keeps only
+               the central half of each cube, so every voxel comes from one cube and the cube borders show as a
+               36-voxel mosaic (brightness steps every 36 slices in Z). The script gives each cube a smooth sin^2
+               weight instead (the weights add up to 1), so neighbouring cubes blend; same cubes, same time.
+               Measured on TS_6_ts_004: Z steps 2.4x -> 1.1x the background, content unchanged (corr 0.995).
+               The tomograms that icecream train denoises at its end use IceCream's own window: not used.
 
 Cost, measured on 10 A tomograms of thick brain lamellae (400 x 1066 x 758): training 50000 iterations about
 11.5 h on one RTX 6000 Ada; predict about 4 min per tomogram per GPU. cryoCARE is about 10x faster to train.
@@ -34,6 +40,27 @@ ITERATIONS = 50000            # on one GPU; divided by the number of GPUs
 BATCH = 8                     # per GPU
 SAVE_EVERY = 5000
 EXE = 'icecream'
+SMOOTH_NAME = 'predict_smooth.py'
+SMOOTH_SCRIPT = '''# Written by easiermode (icecream.py). Runs "icecream predict" with a smooth blending window.
+# IceCream keeps only the central half of each predicted cube (hard borders -> 36-voxel mosaic). Here each cube is
+# weighted with sin^2 along each axis; with IceCream's stride (half the cube) the weights add up to 1.
+import sys
+import numpy as np
+import torch
+from icecream.trainer import base_trainer
+
+
+def smooth_window(self, n):
+    x = np.sin(np.pi * (np.arange(n) + 0.5) / n) ** 2
+    w = x[:, None, None] * x[None, :, None] * x[None, None, :]
+    return torch.tensor(w, dtype=torch.float32, device=self.device)
+
+
+base_trainer.BaseTrainer.initialize_window = smooth_window
+from icecream.cli import app  # noqa: E402
+sys.argv[0] = 'icecream'
+app()
+'''
 COST = 'IceCream about 11.5 h training on 1 GPU (about half on 2; if needed) + about 4 min per tomogram per GPU'
 
 
@@ -142,15 +169,25 @@ def write_train_config(work, raw_dir, train_names, angle_paths, n_gpus, total=IT
     return p
 
 
+def write_smooth_script(work):
+    """<work>/icecream/predict_smooth.py (SMOOTH_SCRIPT). Returns its path."""
+    p = os.path.join(work, DIR, SMOOTH_NAME)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p, 'w') as fh:
+        fh.write(SMOOTH_SCRIPT)
+    return p
+
+
 def predict_command(work, raw_dir, names, angle_paths, gpu, out_dir):
-    """One icecream predict call for names on one GPU (it denoises them one after the other)."""
+    """One icecream predict call for names on one GPU (it denoises them one after the other), through the
+    smooth-window script (python of the icecream env: the runner activates it)."""
     q = lambda s: "'%s'" % s.replace("'", "'\\''")
     # list options are given once per value (--tomo0 a --tomo0 b): IceCream's CLI refuses 'a b'
     ev = ' '.join('--tomo0 ' + q(halves(work, raw_dir, n)[0]) for n in names)
     od = ' '.join('--tomo1 ' + q(halves(work, raw_dir, n)[1]) for n in names)
     an = ' '.join('--angles ' + q(angle_paths[n]) for n in names)
-    return ('%s predict --config %s --save-dir %s --save-dir-reconstructions %s --device %d %s %s %s' % (
-        EXE, q(os.path.join(model_dir(work), 'config.json')), q(model_dir(work)), q(out_dir), int(gpu),
+    return ('python %s predict --config %s --save-dir %s --save-dir-reconstructions %s --device %d %s %s %s' % (
+        q(os.path.join(work, DIR, SMOOTH_NAME)), q(os.path.join(model_dir(work), 'config.json')), q(model_dir(work)), q(out_dir), int(gpu),
         ev, od, an))
 
 
@@ -264,17 +301,11 @@ def run(p, runner, gpus):
             return code or 1
         with open(model_path(work), 'w') as fh:
             json.dump({'tomograms': train_names, 'iterations': it, 'gpus': gpus}, fh, indent=1)
-        # icecream train also denoised the training tomograms (into its save_dir): use them
-        if not d['overwrite']:
-            got = _collect(model_dir(work), train_names, out)
-            if got:
-                runner.say('icecream: %d training tomograms denoised by the training run -> %s/'
-                           % (len(got), d['output']))
+        # icecream train also denoised the training tomograms (in model/), with IceCream's own window (mosaic):
+        # they are not used; predict below denoises them again with the smooth window
     else:
         runner.say('icecream: using the trained model %s (trained on %d tilt series)' % (
             model_dir(work), len(trained_on)))
-        if not d['overwrite']:          # training tomograms denoised by a training run that was stopped after it
-            _collect(model_dir(work), [n for n in train_names if not os.path.isfile(os.path.join(out, n))], out)
     todo = [n for n in names if d['overwrite'] or not os.path.isfile(os.path.join(out, n))]
     if not todo:
         runner.say('icecream: all %d tomograms are in %s/' % (len(names), d['output']))
@@ -284,6 +315,7 @@ def run(p, runner, gpus):
         len(todo), d['output'], len(parts),
         ', '.join('GPU %d: %d' % (g, len(x)) for g, x in zip(gpus, parts))))
     os.makedirs(tmp, exist_ok=True)
+    write_smooth_script(work)
     code = runner.run(parallel_command(
         [(predict_command(work, raw_dir, x, angle_paths, g, tmp), os.path.join(DIR, 'predict_gpu%d.log' % g))
          for g, x in zip(gpus, parts)]))[0]

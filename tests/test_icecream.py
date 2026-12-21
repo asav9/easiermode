@@ -113,7 +113,10 @@ def test_run_trains_on_all_gpus_then_predicts_the_rest_split_over_gpus(tmp_path)
     assert len(conf['data']['tomo0']) == 5 and conf['train_params']['iterations'] == 25000
     assert conf['data']['angles'][0].endswith('TS_1.tlt')
     pred = [c for c in r.cmds if ' predict ' in c]
-    assert len(pred) == 1 and '--device 0' in pred[0] and '--device 1' in pred[0]   # 3 left, both GPUs at once
+    assert len(pred) == 1 and '--device 0' in pred[0] and '--device 1' in pred[0]   # both GPUs at once
+    # all 8 through the smooth-window script, the training run's own outputs (mosaic) are not used
+    assert pred[0].count('--tomo0 ') == 8 and pred[0].count('predict_smooth.py') == 2 and ' icecream predict' not in pred[0]
+    assert open(os.path.join(w, 'icecream', 'predict_smooth.py')).read() == icecream.SMOOTH_SCRIPT
     assert sorted(os.listdir(os.path.join(w, 'denoised_icecream'))) == ['%s_10.00Apx.mrc' % n for n in names]
     assert not glob.glob(os.path.join(w, 'icecream', 'predict_tmp'))
     _tomos(tmp_path, ['TS_9'])                    # a new tilt series later: no training, predict only TS_9
@@ -151,3 +154,15 @@ def test_train_command_nccl(monkeypatch):
     assert two.startswith('NCCL_P2P_DISABLE=1 icecream train ') and '--device 0,1' in two
     monkeypatch.setenv('NCCL_P2P_DISABLE', '0')                # the user's own setting wins
     assert not icecream.train_command('c.yaml', [0, 1], 'l').startswith('NCCL')
+
+
+def test_smooth_window_script_blends_cubes_without_steps():
+    compile(icecream.SMOOTH_SCRIPT, 'predict_smooth.py', 'exec')
+    assert 'initialize_window = smooth_window' in icecream.SMOOTH_SCRIPT and 'from icecream.cli import app' in icecream.SMOOTH_SCRIPT
+    import numpy as np
+    n = 72                                   # IceCream's cube; its stride is n // 2
+    x = np.sin(np.pi * (np.arange(n) + 0.5) / n) ** 2
+    total = np.zeros(10 * n)
+    for start in range(0, 9 * n + 1, n // 2):
+        total[start:start + n] += x
+    assert np.allclose(total[n:-n], 1.0)     # inside the volume the weights add up to 1: no brightness steps
