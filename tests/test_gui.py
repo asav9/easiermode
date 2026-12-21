@@ -1,0 +1,91 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Van Andel Institute. Free software under the GNU GPL v3 or later: see LICENSE and NOTICE.md.
+"""easiermode gui: the command builder, loading a config and reading easiermode status (no window needed)."""
+
+from easiermode import gui
+
+
+def _v(tmp_path, **k):
+    v = dict(gui.DEFAULTS)
+    (tmp_path / 'raw data').mkdir(exist_ok=True)
+    v.update(src=str(tmp_path / 'raw data'), work=str(tmp_path / 'work') + '/', dose='3.7')
+    v.update(k)
+    return v
+
+
+def test_commands_dry_run_first_then_apply(tmp_path):
+    v = _v(tmp_path, denoise='icecream', segment=True, features='membrane, ribosome', missalignment='pretrained')
+    assert gui.check(v) == []
+    c = gui.commands(v)
+    assert c['run'].startswith('easiermode run --src ') and "'%s'" % (tmp_path / 'raw data') in c['run']
+    assert '--apply' not in c['run'] and c['run_apply'] == c['run'] + ' --apply'
+    for part in ('--apix 0.925', '--dose 3.7', '--denoise icecream', '--segment membrane,ribosome',
+                 '--missalignment pretrained', '--thickness 3000'):
+        assert part in c['run']
+    assert '--tilt-axis' not in c['run']                     # the default is not repeated
+    assert c['post'] == 'easiermode post --config %s/easiermode.yaml --method icecream' % (tmp_path / 'work')
+    assert c['post_apply'] == c['post'] + ' --apply'
+    c = gui.commands(_v(tmp_path, tilt_axis='85.0'))
+    assert "--tools-root '/opt/my tools'" in gui.commands(_v(tmp_path, tools_root='/opt/my tools'))['run']
+    assert '--tools-root' not in c['run']
+    assert '--tilt-axis 85.0' in c['run'] and '--segment off' in c['run'] and '--denoise off' in c['run']
+
+
+def test_check_wants_full_paths_and_numbers(tmp_path):
+    bad = gui.check(_v(tmp_path, src='raw', work='', apix='x', dose='500', features=''))
+    text = ' | '.join(bad)
+    assert 'raw data folder: give the full path' in text and 'working folder: empty' in text
+    assert "pixel size: 'x' is not a number" in text and 'dose per tilt: 500 is outside' in text
+    assert gui.check(_v(tmp_path, src=str(tmp_path / 'missing'))) != []
+    assert 'segmentation' in ' '.join(gui.check(_v(tmp_path, segment=True, features=' , ')))
+
+
+def test_settings_are_loaded_from_an_existing_config(tmp_path):
+    p = tmp_path / 'easiermode.yaml'
+    p.write_text('site: hpc\nproject:\n  src: /data/raw\n  work: /data/work\nacquisition:\n  apix: 0.925\n'
+                 '  dose_per_tilt: 3.7\n  tilt_axis: -84.2\n  thickness: 4000\n  gain_ref: null\n'
+                 'denoise:\n  enabled: true\n  method: cryocare\nsegment:\n  enabled: true\n'
+                 '  features: [membrane, actin]\nmissalignment:\n  mode: pretrained\n')
+    v = gui.from_config(str(p))
+    assert (v['src'], v['work'], v['dose'], v['thickness'], v['site']) == ('/data/raw', '/data/work', '3.7', '4000', 'hpc')
+    assert (v['denoise'], v['segment'], v['features'], v['missalignment'], v['gain']) == (
+        'cryocare', True, 'membrane,actin', 'pretrained', '')
+
+
+STATUS = """Stages   (MissAlignment mode: off - skipped)
+    link (raw_frames + mdoc_clean)     done         3 TS, links 123/123 (100%), mdocs 3
+    1 motion + CTF (frame series)      partial      movies 61/123 (49%)
+    2 ts_import (tomostar)             not started  TS 0/3 (0%)
+    MissAlignment                      skipped      mode off
+    8 reconstruction                   not started  
+
+Progress journal (easiermode_progress.log, last 6 of 32 lines):
+"""
+
+
+def test_status_is_read_into_stages_and_an_overall_percent(tmp_path):
+    rows = gui.parse_status(STATUS)
+    assert [r[0] for r in rows] == ['link (raw_frames + mdoc_clean)', '1 motion + CTF (frame series)',
+                                    '2 ts_import (tomostar)', 'MissAlignment', '8 reconstruction']
+    assert [r[1] for r in rows] == ['done', 'partial', 'not started', 'skipped', 'not started']
+    assert [r[3] for r in rows] == [100, 49, 0, None, 0]
+    assert gui.overall(rows) == round((100 + 49) / 4.0)
+    assert 'No easiermode.yaml' in gui.run_status(str(tmp_path))
+
+
+def test_denoised_and_segmented_folders_are_counted(tmp_path):
+    rec = tmp_path / 'warp_tiltseries' / 'reconstruction'
+    rec.mkdir(parents=True)
+    for i in range(4):
+        (rec / ('TS_%d.mrc' % i)).write_text('x')
+    (tmp_path / 'denoised_icecream').mkdir()
+    for i in range(3):
+        (tmp_path / 'denoised_icecream' / ('TS_%d.mrc' % i)).write_text('x')
+    (tmp_path / 'denoised_cryocare').mkdir()
+    for i in range(4):
+        (tmp_path / 'denoised_cryocare' / ('TS_%d.mrc' % i)).write_text('x')
+    (tmp_path / 'segmented').mkdir()
+    rows = gui.output_rows(str(tmp_path))
+    assert rows[0] == ('denoise -> denoised_cryocare/', 'done', 'tomograms 4/4', 100)
+    assert rows[1] == ('denoise -> denoised_icecream/', 'partial', 'tomograms 3/4', 75)
+    assert rows[2][0] == 'segment -> segmented/' and rows[2][3] is None

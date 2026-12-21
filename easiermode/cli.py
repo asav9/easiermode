@@ -177,6 +177,11 @@ def cmd_status(args):
     return run_status(_load(args), tools=args.tools)
 
 
+def cmd_gui(args):
+    from .gui import main as gui_main
+    return gui_main(args.work)
+
+
 def version_text():
     """easiermode --version: the version, then where this easiermode and its tools are (so nobody has to know the
     paths: run it and paste the output)."""
@@ -448,6 +453,11 @@ def build_parser():
     s.add_argument('--config', default=None, help='path to easiermode.yaml (default: ./easiermode.yaml)')
     s.add_argument('--tools', action='store_true', help='also check envs, AreTomo3, easymode settings and GPUs')
     s.set_defaults(func=cmd_status)
+
+    s = sub.add_parser('gui', help='a window that writes the commands for a new project and shows its progress '
+                                   '(runs nothing heavy; needs a desktop session, e.g. an Open OnDemand desktop)')
+    s.add_argument('--work', default=None, help='optional: open this working folder (its easiermode.yaml fills the form)')
+    s.set_defaults(func=cmd_gui)
     return p
 
 

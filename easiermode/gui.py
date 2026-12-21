@@ -1,0 +1,415 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Van Andel Institute. Free software under the GNU GPL v3 or later: see LICENSE and NOTICE.md.
+"""easiermode gui: a small window that writes the easiermode commands for you and shows the progress of a project.
+
+It runs nothing heavy and changes no file: the Project tab only builds the commands (to copy into a terminal),
+the Progress tab only runs `easiermode status` (reads folder listings and logs). A plain desktop window (Tkinter,
+part of Python): on an HPC it opens in an interactive desktop session (e.g. Open OnDemand); no web server, no
+tunnel. On a cluster, run the commands in a terminal of that interactive GPU session.
+"""
+
+import os
+import re
+import shlex
+import subprocess
+import sys
+import threading
+
+from . import config as cfgmod
+
+DENOISE = ('off', 'cryocare', 'icecream', 'iso', 'ddw', 'n2n')
+DENOISE_HELP = {'off': 'no denoising',
+                'cryocare': 'trained on this dataset; removes only noise (best for measuring)',
+                'icecream': 'trained here; also fills the missing wedge, smoother (good for segmenting myelin); slow',
+                'iso': 'IsoNet2-like, pretrained; fills the missing wedge',
+                'ddw': 'DeepDeWedge, pretrained',
+                'n2n': 'noise2noise, pretrained (needs half maps)'}
+MISSALIGN = ('off', 'pretrained')
+DEFAULTS = {'src': '', 'work': '', 'apix': '0.925', 'dose': '', 'tilt_axis': str(cfgmod.DEFAULT_TILT_AXIS),
+            'thickness': str(cfgmod.DEFAULT_THICKNESS), 'gain': '', 'keep': '', 'site': '',
+            'missalignment': 'off', 'denoise': 'off', 'segment': False, 'features': 'membrane', 'tools_root': ''}
+AUTO_REFRESH_S = 120          # progress tab: easiermode status at most every 2 min (it lists folders)
+
+
+def check(v):
+    """Problems with the values (list of strings; empty = fine)."""
+    bad = []
+    for key, label in (('src', 'raw data folder'), ('work', 'working folder')):
+        p = v[key].strip()
+        if not p:
+            bad.append('%s: empty' % label)
+        elif not os.path.isabs(os.path.expanduser(p)):
+            bad.append('%s: give the full path (starting with /)' % label)
+    if v['src'].strip() and os.path.isabs(v['src'].strip()) and not os.path.isdir(v['src'].strip()):
+        bad.append('raw data folder: %s does not exist (or is not reachable from here)' % v['src'].strip())
+    for key, label, lo, hi, need in (('apix', 'pixel size', 0.1, 20, True), ('dose', 'dose per tilt', 0.1, 50, False),
+                                     ('tilt_axis', 'tilt axis', -360, 360, False),
+                                     ('thickness', 'thickness', 200, 20000, False)):
+        s = v[key].strip()
+        if not s:
+            if need:
+                bad.append('%s: empty' % label)
+            continue
+        try:
+            x = float(s)
+        except ValueError:
+            bad.append('%s: %r is not a number' % (label, s))
+            continue
+        if not lo <= x <= hi:
+            bad.append('%s: %s is outside %s-%s' % (label, s, lo, hi))
+    for key, label in (('gain', 'gain reference'), ('keep', 'keep list'), ('tools_root', 'tools folder')):
+        s = v[key].strip()
+        if s and s != 'none' and not os.path.isabs(os.path.expanduser(s)):
+            bad.append('%s: give the full path (or leave empty)' % label)
+    if v['segment'] and not re.sub(r'[\s,]', '', v['features']):
+        bad.append('segmentation: name at least one feature (e.g. membrane)')
+    return bad
+
+
+def commands(v):
+    """{'run': dry-run command, 'run_apply': the same with --apply, 'post': ..., 'post_apply': ..., 'status': ...}"""
+    q = shlex.quote
+    work = v['work'].strip().rstrip('/') or '/'
+    a = ['easiermode', 'run', '--src', q(v['src'].strip()), '--work', q(work), '--apix', v['apix'].strip()]
+    if v['dose'].strip():
+        a += ['--dose', v['dose'].strip()]
+    if v['tilt_axis'].strip() and float(v['tilt_axis']) != cfgmod.DEFAULT_TILT_AXIS:
+        a += ['--tilt-axis', v['tilt_axis'].strip()]
+    if v['thickness'].strip():
+        a += ['--thickness', v['thickness'].strip()]
+    if v['gain'].strip():
+        a += ['--gain', q(v['gain'].strip())]
+    if v['keep'].strip():
+        a += ['--keep', q(v['keep'].strip())]
+    if v['site']:
+        a += ['--site', v['site']]
+    if v['tools_root'].strip():
+        a += ['--tools-root', q(v['tools_root'].strip())]
+    a += ['--missalignment', v['missalignment'], '--denoise', v['denoise']]
+    feats = ','.join(f for f in re.split(r'[\s,]+', v['features']) if f)
+    a += ['--segment', feats if v['segment'] else 'off']
+    run = ' '.join(a)
+    conf = q(os.path.join(work, 'easiermode.yaml'))
+    post = 'easiermode post --config %s' % conf
+    if v['denoise'] != 'off':
+        post += ' --method %s' % v['denoise']
+    return {'run': run, 'run_apply': run + ' --apply', 'post': post, 'post_apply': post + ' --apply',
+            'status': 'easiermode status --config %s' % conf}
+
+
+def from_config(path):
+    """Form values from an existing easiermode.yaml (missing values keep the defaults)."""
+    import yaml
+    with open(path) as fh:
+        c = yaml.safe_load(fh) or {}
+    v = dict(DEFAULTS)
+    pr, ac = c.get('project') or {}, c.get('acquisition') or {}
+    d, s = c.get('denoise') or {}, c.get('segment') or {}
+    v['src'] = str(pr.get('src') or '')
+    v['work'] = str(pr.get('work') or os.path.dirname(os.path.abspath(path)))
+    for key, val in (('apix', ac.get('apix')), ('dose', ac.get('dose_per_tilt')), ('tilt_axis', ac.get('tilt_axis')),
+                     ('thickness', ac.get('thickness'))):
+        if val not in (None, ''):
+            v[key] = str(val)
+    v['gain'] = str(ac.get('gain_ref') or '')
+    v['keep'] = str((c.get('link') or {}).get('keep_list') or '')
+    v['site'] = str(c.get('site') or '') if c.get('site') in cfgmod.SITE_NAMES else ''
+    ma = (c.get('missalignment') or {}).get('mode')
+    v['missalignment'] = ma if ma in MISSALIGN else 'off'
+    v['denoise'] = d.get('method') if d.get('enabled') and d.get('method') in DENOISE else 'off'
+    v['segment'] = bool(s.get('enabled'))
+    feats = s.get('features') or ['membrane']
+    v['features'] = ','.join(map(str, feats)) if isinstance(feats, (list, tuple)) else str(feats)
+    return v
+
+
+STAGE_RE = re.compile(r'^ {4}(\S.*?) {2,}(done|partial|not started|unknown|skipped|running)\b\s*(.*)$')
+
+
+def parse_status(text):
+    """Stages from `easiermode status` output: [(stage, state, detail, percent or None)]."""
+    rows, inside = [], False
+    for line in text.splitlines():
+        if line.startswith('Stages'):
+            inside = True
+            continue
+        if inside:
+            if not line.strip():
+                break
+            m = STAGE_RE.match(line)
+            if m:
+                pct = re.findall(r'\((\d+)%\)', m.group(3))
+                pc = int(pct[0]) if pct else (100 if m.group(2) == 'done' else 0 if m.group(2) == 'not started'
+                                              else None)
+                rows.append((m.group(1).strip(), m.group(2), m.group(3).strip(), pc))
+    return rows
+
+
+def overall(rows):
+    """Overall percent over the stages that are not skipped (None if nothing to count)."""
+    use = [r[3] for r in rows if r[1] != 'skipped' and r[3] is not None]
+    return round(sum(use) / float(len(use))) if use else None
+
+
+def output_rows(work):
+    """Stages after the tomograms (status does not list them): one row per denoised_*/ and segmented*/ folder,
+    files there against the number of tomograms. One listing per folder."""
+    rec = os.path.join(work, 'warp_tiltseries', 'reconstruction')
+    try:
+        n = len([f for f in os.listdir(rec) if f.endswith('.mrc')])
+        names = sorted(os.listdir(work))
+    except OSError:
+        return []
+    rows = []
+    for d in names:
+        if not (d.startswith('denoised') or d.startswith('segmented')) or not os.path.isdir(os.path.join(work, d)):
+            continue
+        k = len([f for f in os.listdir(os.path.join(work, d)) if f.endswith('.mrc')])
+        label = ('denoise -> %s/' if d.startswith('denoised') else 'segment -> %s/') % d
+        if d.startswith('segmented'):       # one file per tomogram per feature
+            rows.append((label, 'files', '%d .mrc files (%d tomograms)' % (k, n), None))
+            continue
+        pc = int(100 * k / n) if n else None
+        rows.append((label, 'done' if n and k >= n else 'partial' if k else 'not started',
+                     'tomograms %d/%d' % (k, n), pc))
+    return rows
+
+
+def run_status(work, timeout=300):
+    """Text of `easiermode status --config <work>/easiermode.yaml` (same Python, no shell)."""
+    conf = os.path.join(work, 'easiermode.yaml')
+    if not os.path.isfile(conf):
+        return 'No easiermode.yaml in %s yet: run the commands of the Project tab first.' % work
+    try:
+        out = subprocess.run([sys.executable, '-m', 'easiermode.cli', 'status', '--config', conf],
+                             capture_output=True, text=True, timeout=timeout)
+        return out.stdout + out.stderr
+    except subprocess.TimeoutExpired:
+        return 'easiermode status took longer than %d s (slow file system?); try again later.' % timeout
+
+
+def main(work=None):
+    """Open the window (needs a display: a desktop session or an interactive desktop on the HPC). work: a
+    working folder to open (its easiermode.yaml fills the form)."""
+    try:
+        import tkinter as tk
+        from tkinter import filedialog, ttk
+    except ImportError as e:
+        print('ERROR: Tkinter is missing in this Python (%s). Install it into the easiermode env: '
+              'conda install -n easiermode tk' % e)
+        return 1
+    if not os.environ.get('DISPLAY') and sys.platform.startswith('linux'):
+        print('ERROR: no display. Start easiermode gui in a desktop session (on the HPC: an Open OnDemand '
+              'interactive desktop), not in a plain ssh login.')
+        return 1
+    try:
+        root = tk.Tk()
+    except tk.TclError as e:
+        print('ERROR: cannot open a window (%s). Use a desktop session.' % e)
+        return 1
+    root.title('easiermode')
+    root.geometry('980x760')
+    nb = ttk.Notebook(root)
+    nb.pack(fill='both', expand=True, padx=6, pady=6)
+    var = {k: (tk.BooleanVar(value=val) if isinstance(val, bool) else tk.StringVar(value=val))
+           for k, val in DEFAULTS.items()}
+
+    def values():
+        return {k: x.get() for k, x in var.items()}
+
+    # ---------------- Project tab ----------------
+    pf = ttk.Frame(nb, padding=8)
+    nb.add(pf, text='Project: make the commands')
+    pf.columnconfigure(1, weight=1)
+    row = [0]
+
+    def line(label, widget, hint='', browse=None):
+        r = row[0]
+        ttk.Label(pf, text=label).grid(row=r, column=0, sticky='w', pady=2)
+        widget.grid(row=r, column=1, sticky='we', pady=2)
+        if browse:
+            ttk.Button(pf, text='Browse...', command=browse).grid(row=r, column=2, padx=4)
+        if hint:
+            ttk.Label(pf, text=hint, foreground='gray40').grid(row=r, column=3, sticky='w', padx=4)
+        row[0] += 1
+
+    def pick_dir(key):
+        def f():
+            p = filedialog.askdirectory(initialdir=var[key].get() or os.path.expanduser('~'))
+            if p:
+                var[key].set(p)
+                if key == 'work':
+                    load_existing(quiet=True)
+        return f
+
+    def pick_file(key):
+        def f():
+            p = filedialog.askopenfilename(initialdir=os.path.dirname(var[key].get()) or var['src'].get() or '~')
+            if p:
+                var[key].set(p)
+        return f
+
+    ttk.Label(pf, text='Folders (full paths)', font=('TkDefaultFont', 10, 'bold')).grid(row=row[0], column=0,
+                                                                                    sticky='w', pady=(0, 4))
+    row[0] += 1
+    line('Raw data folder', ttk.Entry(pf, textvariable=var['src']), 'movies + .mdoc (read only)', pick_dir('src'))
+    line('Working folder', ttk.Entry(pf, textvariable=var['work']), 'all results go here', pick_dir('work'))
+    ttk.Label(pf, text='Optics', font=('TkDefaultFont', 10, 'bold')).grid(row=row[0], column=0, sticky='w',
+                                                                         pady=(10, 4))
+    row[0] += 1
+    line('Pixel size (A/px)', ttk.Entry(pf, textvariable=var['apix'], width=12),
+         'of the movie frames; Krios K3 super-res 0.925')
+    line('Dose per tilt (e/A^2)', ttk.Entry(pf, textvariable=var['dose'], width=12),
+         'per TILT; empty = easiermode estimates it')
+    line('Tilt axis (deg)', ttk.Entry(pf, textvariable=var['tilt_axis'], width=12),
+         '%s = Krios K3; other microscope: ask' % cfgmod.DEFAULT_TILT_AXIS)
+    line('Thickness (A)', ttk.Entry(pf, textvariable=var['thickness'], width=12),
+         'tomogram thickness; 3000 = 300 nm, 4000 thick lamella')
+    line('Gain reference', ttk.Entry(pf, textvariable=var['gain']), 'empty = found automatically; none = no gain',
+         pick_file('gain'))
+    ttk.Label(pf, text='Processing', font=('TkDefaultFont', 10, 'bold')).grid(row=row[0], column=0, sticky='w',
+                                                                             pady=(10, 4))
+    row[0] += 1
+    line('Computer', ttk.Combobox(pf, textvariable=var['site'], values=('', 'workstation', 'hpc'), width=14,
+                                  state='readonly'), 'empty = the one easiermode setup remembered')
+    line('MissAlignment', ttk.Combobox(pf, textvariable=var['missalignment'], values=MISSALIGN, width=14,
+                                       state='readonly'), 'pretrained: better alignment, about +2 h GPU')
+    dn_hint = ttk.Label(pf, text=DENOISE_HELP['off'], foreground='gray40')
+    dn = ttk.Combobox(pf, textvariable=var['denoise'], values=DENOISE, width=14, state='readonly')
+    line('Denoise', dn)
+    dn_hint.grid(row=row[0] - 1, column=3, sticky='w', padx=4)
+    var['denoise'].trace_add('write', lambda *a: dn_hint.config(text=DENOISE_HELP.get(var['denoise'].get(), '')))
+    seg = ttk.Frame(pf)
+    ttk.Checkbutton(seg, text='Segment', variable=var['segment']).pack(side='left')
+    ttk.Label(seg, text='  features:').pack(side='left')
+    ttk.Entry(seg, textvariable=var['features'], width=30).pack(side='left')
+    line('Segmentation', seg, 'easymode features, e.g. membrane,ribosome')
+    line('Tools folder (first time)', ttk.Entry(pf, textvariable=var['tools_root']),
+         'only once per person: the folder with VERSIONS.txt', pick_dir('tools_root'))
+    line('Keep list (optional)', ttk.Entry(pf, textvariable=var['keep']), 'text file: only these tilt series',
+         pick_file('keep'))
+
+    btn = ttk.Frame(pf)
+    btn.grid(row=row[0], column=0, columnspan=4, sticky='w', pady=(12, 4))
+    row[0] += 1
+    out = tk.Text(pf, height=16, wrap='word', font=('TkFixedFont', 10))
+    out.grid(row=row[0], column=0, columnspan=4, sticky='nsew')
+    pf.rowconfigure(row[0], weight=1)
+    row[0] += 1
+
+    def show_commands():
+        v = values()
+        out.delete('1.0', 'end')
+        bad = check(v)
+        if bad:
+            out.insert('end', 'Please fix:\n' + '\n'.join('  - ' + b for b in bad) + '\n')
+            return
+        c = commands(v)
+        env = os.environ.get('CONDA_PREFIX') or sys.prefix
+        text = ('# In a terminal (on the HPC: in the interactive GPU desktop), first:\n'
+                'conda activate %s\n\n'
+                '# 1. Check: shows the plan, changes nothing\n%s\n\n'
+                '# 2. Run everything (link, motion/CTF, alignment, tomograms%s%s)\n%s\n\n'
+                '# Later, to (re)do only denoising / segmentation on the finished tomograms:\n%s\n%s\n\n'
+                '# Progress (or use the Progress tab):\n%s\n') % (
+            env, c['run'], ', denoise' if v['denoise'] != 'off' else '',
+            ', segment' if v['segment'] else '', c['run_apply'], c['post'], c['post_apply'], c['status'])
+        out.insert('end', text)
+
+    def copy_all():
+        root.clipboard_clear()
+        root.clipboard_append(out.get('1.0', 'end').strip())
+
+    def load_existing(quiet=False):
+        p = os.path.join(var['work'].get().strip(), 'easiermode.yaml')
+        if not os.path.isfile(p):
+            if not quiet:
+                out.delete('1.0', 'end')
+                out.insert('end', 'No easiermode.yaml in the working folder yet (a new project).\n')
+            return
+        try:
+            for k, val in from_config(p).items():
+                var[k].set(val)
+        except Exception as e:          # a broken file: say so, keep the form
+            out.delete('1.0', 'end')
+            out.insert('end', 'Could not read %s: %s\n' % (p, e))
+            return
+        out.delete('1.0', 'end')
+        out.insert('end', 'Loaded the settings of %s\n' % p)
+
+    ttk.Button(btn, text='Make the commands', command=show_commands).pack(side='left')
+    ttk.Button(btn, text='Copy', command=copy_all).pack(side='left', padx=6)
+    ttk.Button(btn, text='Load the settings of the working folder', command=load_existing).pack(side='left')
+
+    # ---------------- Progress tab ----------------
+    gf = ttk.Frame(nb, padding=8)
+    nb.add(gf, text='Progress')
+    gf.columnconfigure(1, weight=1)
+    ttk.Label(gf, text='Working folder').grid(row=0, column=0, sticky='w')
+    ttk.Entry(gf, textvariable=var['work']).grid(row=0, column=1, sticky='we')
+    ttk.Button(gf, text='Browse...', command=pick_dir('work')).grid(row=0, column=2, padx=4)
+    auto = tk.BooleanVar(value=False)
+    bar = ttk.Frame(gf)
+    bar.grid(row=1, column=0, columnspan=3, sticky='we', pady=6)
+    msg = tk.StringVar(value='')
+    total = ttk.Progressbar(gf, maximum=100)
+    total.grid(row=2, column=0, columnspan=3, sticky='we')
+    tree = ttk.Treeview(gf, columns=('state', 'pct', 'detail'), height=10)
+    tree.heading('#0', text='stage')
+    tree.heading('state', text='state')
+    tree.heading('pct', text='%')
+    tree.heading('detail', text='detail')
+    tree.column('#0', width=260)
+    tree.column('state', width=90)
+    tree.column('pct', width=50, anchor='e')
+    tree.column('detail', width=480)
+    tree.grid(row=3, column=0, columnspan=3, sticky='nsew', pady=6)
+    log = tk.Text(gf, height=14, wrap='none', font=('TkFixedFont', 9))
+    log.grid(row=4, column=0, columnspan=3, sticky='nsew')
+    gf.rowconfigure(4, weight=1)
+    busy = [False]
+
+    def refresh():
+        if busy[0]:
+            return
+        work = var['work'].get().strip()
+        if not work:
+            msg.set('Give the working folder first.')
+            return
+        busy[0] = True
+        msg.set('Reading the status of %s ...' % work)
+
+        def job():
+            text = run_status(work)
+            extra = output_rows(work) if os.path.isfile(os.path.join(work, 'easiermode.yaml')) else []
+            root.after(0, lambda: show(text, extra))
+        threading.Thread(target=job, daemon=True).start()
+
+    def show(text, extra=()):
+        busy[0] = False
+        rows = parse_status(text) + list(extra)
+        tree.delete(*tree.get_children())
+        for stage, state, detail, pc in rows:
+            tree.insert('', 'end', text=stage, values=(state, '' if pc is None else pc, detail))
+        o = overall(rows)
+        total['value'] = o or 0
+        import time
+        msg.set(('overall %s%%   ' % o if o is not None else '') + 'updated %s' % time.strftime('%H:%M:%S'))
+        log.delete('1.0', 'end')
+        log.insert('end', text)
+
+    def tick():
+        if auto.get():
+            refresh()
+        root.after(AUTO_REFRESH_S * 1000, tick)
+
+    ttk.Button(bar, text='Refresh', command=refresh).pack(side='left')
+    ttk.Checkbutton(bar, text='every %d min' % (AUTO_REFRESH_S // 60), variable=auto).pack(side='left', padx=8)
+    ttk.Label(bar, textvariable=msg).pack(side='left', padx=8)
+    root.after(AUTO_REFRESH_S * 1000, tick)
+    if work:
+        var['work'].set(os.path.abspath(os.path.expanduser(work)))
+        load_existing()
+    nb.bind('<<NotebookTabChanged>>', lambda e: refresh() if nb.index('current') == 1 else None)
+    root.mainloop()
+    return 0
