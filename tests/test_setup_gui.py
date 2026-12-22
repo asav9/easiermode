@@ -106,12 +106,13 @@ def test_tool_rows_and_command(tmp_path):
     assert c[2:] == ['--root', str(tmp_path), '--only', 'easymode', '--conda', '/c/etc/profile.d/conda.sh', '--apply']
 
 
-def test_failure_reason_prefers_stop_error_lines():
+def test_failure_reason():
     assert sg.failure_reason('') == ''
     assert sg.failure_reason('a\nSTOP: no disk\nb\n') == 'STOP: no disk'
-    assert sg.failure_reason('a\nSTOP: x\nERROR: later\nb\n') == 'STOP: x'      # STOP first: the cause the scripts name
-    assert sg.failure_reason('a\nERROR: boom\nlast\n') == 'ERROR: boom'
-    assert sg.failure_reason('a\n\nlast line\n\n') == 'last line'
+    assert sg.failure_reason('a\nERROR: x\nSTOP: y\nb\n') == 'STOP: y'                # STOP names the cause
+    assert sg.failure_reason('ERROR: IceCream predict: exit 2\nERROR: denoise failed\nend\n') == \
+        'ERROR: IceCream predict: exit 2'                                              # the first error is the cause
+    assert sg.failure_reason('WARNING: kept\n\n  ValueError: bad\n\n') == 'ValueError: bad'
 
 
 def test_fmt_elapsed_and_log_path(tmp_path):
