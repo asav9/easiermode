@@ -45,6 +45,82 @@ DEFAULTS = {'src': '', 'work': '', 'apix': '0.925', 'dose': '', 'tilt_axis': str
             'missalignment': 'off', 'denoise': 'off', 'segment': False, 'features': 'membrane', 'tools_root': ''}
 AUTO_REFRESH_S = 120          # progress at the bottom of the tabs: easiermode status at most every 2 min (it lists folders)
 
+# WarpTools / AreTomo3 progress counters ('30/5530, 03:35:41 remaining', '110/110, 3 failed, 00:00 remaining',
+# '10/5530, previous metadata found for 0'), each ending in \r: shown as one line above the output box, not in it
+COUNTER_RE = re.compile(r'^\s*(\d+)/(\d+)((?:,\s*(?:\d+ failed|[\d:]+ remaining|previous metadata found for \d+))*)\s*$')
+REMAINING_RE = re.compile(r'(?:(\d+):)?(\d+):(\d+) remaining')
+STEP_RE = re.compile(r'^(?:==+\s*)?(easiermode run: step|STEP) (\d+)/(\d+)\s+(.+?)(?:\s+\(\d\d:\d\d:\d\d\))?\s*$')
+
+
+def fmt_dur(s):
+    """Seconds as '3 h 36 min', '12 min' or 'under 1 min'."""
+    m = int(round(max(0, s) / 60.0))
+    if m < 1:
+        return 'under 1 min'
+    return ('%d h %d min' % (m // 60, m % 60)) if m >= 60 else '%d min' % m
+
+
+class RunClock:
+    """Follows the output of a run and says, in one line, where it is and how long it takes: the step, items done,
+    the step's total time (time so far + the tool's own 'remaining' estimate), when it ends, and the whole run so
+    far. feed() returns True for a progress counter (keep it out of the output box)."""
+
+    def __init__(self, now):
+        self.start = now
+        self.outer = self.inner = None          # (i, n, name): 'easiermode run: step i/n', recon 'STEP i/n'
+        self.step_start = now
+        self.count = None                       # (done, total, failed, remaining s or None, when)
+
+    def feed(self, line, now):
+        m = STEP_RE.match(line.strip())
+        if m:
+            step = (int(m.group(2)), int(m.group(3)), m.group(4).strip())
+            if m.group(1) == 'STEP':
+                self.inner = step
+            else:
+                self.outer, self.inner = step, None
+            self.step_start, self.count = now, None
+            return False
+        m = COUNTER_RE.match(line)
+        if not m:
+            return False
+        rest = m.group(3) or ''
+        r = REMAINING_RE.search(rest)
+        f = re.search(r'(\d+) failed', rest)
+        left = (int(r.group(1) or 0) * 3600 + int(r.group(2)) * 60 + int(r.group(3))) if r else None
+        self.count = (int(m.group(1)), int(m.group(2)), int(f.group(1)) if f else 0, left, now)
+        return True
+
+    def text(self, now):
+        import time
+        if not self.outer and not self.inner:
+            return ''
+        where = ' > '.join('%s %d/%d %s' % (k, s[0], s[1], s[2]) for k, s in (('run step', self.outer),
+                                                                                 ('step', self.inner)) if s)
+        parts = ['Now: %s.' % where]
+        c = self.count
+        if c:
+            done, total, failed, left, when = c
+            pc = 100.0 * done / total if total else 0
+            parts.append('%d of %d done (%.0f %%)%s.' % (done, total, pc, ', %d failed' % failed if failed else ''))
+            if left is not None and done < total:
+                left = max(0, left - (now - when))
+                parts.append('This step: about %s in total, %s left, done around %s.' % (
+                    fmt_dur(now - self.step_start + left), fmt_dur(left),
+                    time.strftime('%H:%M', time.localtime(now + left))))
+        else:
+            parts.append('This step: running for %s.' % fmt_dur(now - self.step_start))
+        parts.append('Whole run so far: %s (started %s).' % (fmt_dur(now - self.start),
+                                                            time.strftime('%H:%M', time.localtime(self.start))))
+        return ' '.join(parts)
+
+    def finished(self, now, code):
+        """The line after the run ended."""
+        import time
+        return 'Finished%s after %s (started %s, ended %s).' % (
+            '' if code == 0 else ' with exit code %s' % code, fmt_dur(now - self.start),
+            time.strftime('%H:%M', time.localtime(self.start)), time.strftime('%H:%M', time.localtime(now)))
+
 
 def check(v):
     """Problems with the values (list of strings; empty = fine)."""
@@ -363,12 +439,9 @@ def main(work=None):
         return box
 
     def page(title):
-        """A tab: grey page, its content column."""
-        pg = tk.Frame(nb, bg=PAGE)
-        nb.add(pg, text=title)
-        body = tk.Frame(pg, bg=PAGE)
-        body.pack(fill='both', expand=True, padx=24, pady=6)
-        return body
+        """A tab: grey page, its content column; scrolls (bar on the right) when the window is too small."""
+        from .setup_gui import scroll_page
+        return scroll_page(root, nb, tk, ttk, title, PAGE, 24, 6)
 
     def card(body, title, expand=False, right=None):
         """A white card with an upper-case title; returns (header frame, content frame)."""
@@ -382,10 +455,48 @@ def main(work=None):
         return top, inner
 
     def dark_text(parent, height):
-        t = tk.Text(parent, height=height, wrap='word', font=(MONO, 9), bg='#1e1f24', fg='#e6e6e6',
-                    insertbackground='#e6e6e6', relief='flat', padx=8, pady=6)
-        t.pack(fill='both', expand=True)
-        return t
+        """The dark output box, with its own scroll bar."""
+        from .setup_gui import text_box
+        return text_box(tk, ttk, parent, height, (MONO, 9))
+
+    def clock_line(parent):
+        """One blue line over an output box: where a run is and how long it takes (RunClock). Returns
+        (start, feed, stop): feed(line) is True for a progress counter, which then stays out of the box."""
+        import time
+        txt = tk.StringVar(value='')
+        tk.Label(parent, textvariable=txt, font=(FAM, 9, 'bold'), fg='#2f55d4', bg=CARD, justify='left',
+                 anchor='w', wraplength=980).pack(fill='x', pady=(0, 4))
+        st = {'clock': None, 'tick': None}
+
+        def show():
+            c = st['clock']
+            txt.set(c.text(time.time()) if c else '')
+
+        def tick():
+            show()
+            st['tick'] = root.after(20000, tick) if st['clock'] else None
+
+        def start():
+            st['clock'] = RunClock(time.time())
+            txt.set('')
+            if st['tick'] is None:
+                st['tick'] = root.after(20000, tick)
+
+        def feed(line):
+            c = st['clock']
+            if c is None:
+                return False
+            hide = c.feed(line, time.time())
+            if hide or STEP_RE.match(line.strip()):
+                root.after(0, show)
+            return hide
+
+        def stop(code):
+            c = st['clock']
+            if c:
+                txt.set(c.finished(time.time(), code))
+            st['clock'] = None
+        return start, feed, stop
 
     def progress_panel(body, height=8):
         """The project's progress as a card at the bottom of a tab (bar + percent + stages of `easiermode status`).
@@ -532,6 +643,7 @@ def main(work=None):
                          'Slurm job for the reconstruction.', style='Hint.TLabel').pack(side='right')
     rb = ttk.Frame(rrow)
     rb.pack(side='left', padx=8)
+    pclock_start, pclock_feed, pclock_stop = clock_line(cc)
     out = dark_text(cc, 5)
     proj_refresh, proj_follow = progress_panel(pbody, height=6)    # the project progress, at the bottom
 
@@ -612,17 +724,20 @@ def main(work=None):
                 prun['proc'] = pr
                 for line in pr.stdout:
                     text += line
-                    psay_(line)
+                    if not pclock_feed(line):        # progress counters go to the blue line, not the box
+                        psay_(line)
                 code = pr.wait()
                 prun['proc'] = None
             root.after(0, pdone, cmd, apply, text, code)
         pbusy(True)
+        pclock_start()
         if apply:
             proj_follow(True)
         threading.Thread(target=job, daemon=True).start()
 
     def pdone(cmd, apply, text, code):
         pbusy(False)
+        pclock_stop(code)
         proj_follow(False)
         if apply:
             psay('\n== finished with exit code %d ==\n' % code)
@@ -722,6 +837,7 @@ def main(work=None):
     ttk.Entry(which, textvariable=var['p_ts'], width=40).pack(side='left')
     qb = ttk.Frame(qh)
     qb.pack(side='right')
+    qclock_start, qclock_feed, qclock_stop = clock_line(cr)
     pout = dark_text(cr, 5)
     post_refresh, post_follow = progress_panel(qbody)    # progress at the bottom of the tab
     run = {'proc': None, 'dry': None}         # dry: (commands, work) of the last dry-run that ended well
@@ -769,7 +885,8 @@ def main(work=None):
                 run['proc'] = pr
                 for line in pr.stdout:
                     text += line
-                    root.after(0, say, line)
+                    if not qclock_feed(line):
+                        root.after(0, say, line)
                 code = pr.wait()
                 run['proc'] = None
                 root.after(0, say, '\n')
@@ -777,12 +894,14 @@ def main(work=None):
                     break
             root.after(0, done, cmds, w, apply, text, code)
         set_busy(True)
+        qclock_start()
         if apply:
             post_follow(True)
         threading.Thread(target=job, daemon=True).start()
 
     def done(cmds, w, apply, text, code):
         set_busy(False)
+        qclock_stop(code)
         post_follow(False)
         if apply:
             say('== finished with exit code %d ==\n' % code)

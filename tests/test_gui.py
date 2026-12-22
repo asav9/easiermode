@@ -143,3 +143,36 @@ def test_dry_run_result_and_cost_are_read():
 def test_missalignment_train_is_offered():
     assert gui.MISSALIGN == ('off', 'pretrained', 'train')
     assert all(m in gui.MISSALIGN_HELP for m in gui.MISSALIGN)
+
+
+def test_run_clock_reads_steps_and_warp_counters():
+    c = gui.RunClock(now=1000.0)
+    assert c.text(1000.0) == ''
+    assert not c.feed('easiermode run: step 6/6  recon\n', 1000.0)
+    assert not c.feed('STEP 1/8  fs_motion_and_ctf   (09:54:19)\n', 1060.0)
+    assert 'running for' in c.text(1120.0)
+    assert c.feed('0/5530\n', 1070.0)
+    assert c.feed('10/5530, previous metadata found for 0\n', 1070.0)
+    assert c.feed('30/5530, 03:35:41 remaining\n', 1660.0)        # 10 min after the step started
+    t = c.text(1660.0)
+    assert 'run step 6/6 recon > step 1/8 fs_motion_and_ctf' in t
+    assert '30 of 5530 done (1 %)' in t
+    assert 'about 3 h 46 min in total, 3 h 36 min left' in t
+    assert 'Whole run so far: 11 min' in t
+    assert c.feed('110/110, 3 failed, 00:00 remaining\n', 1700.0)
+    assert '3 failed' in c.text(1700.0)
+    assert not c.feed('3/3 tilt series have an alignment\n', 1700.0)   # a real line stays in the box
+    assert not c.feed('== STEP 2/8  ts_import (10:00:00)\n', 1800.0)
+    assert c.inner == (2, 8, 'ts_import') and c.count is None
+
+
+def test_fmt_dur():
+    assert gui.fmt_dur(20) == 'under 1 min'
+    assert gui.fmt_dur(12 * 60) == '12 min'
+    assert gui.fmt_dur(3 * 3600 + 36 * 60) == '3 h 36 min'
+
+
+def test_run_clock_finished_line():
+    c = gui.RunClock(now=0.0)
+    assert c.finished(3 * 3600 + 600, 0).startswith('Finished after 3 h 10 min (started ')
+    assert 'with exit code 1' in c.finished(60, 1)

@@ -241,12 +241,74 @@ def step_of(line, current):
     return current
 
 
+OWN_WHEEL = ('Text', 'Treeview', 'Listbox', 'Canvas', 'TCombobox', 'Scrollbar', 'TScrollbar')
+
+
+def scroll_page(root, nb, tk, ttk, title, bg, padx, pady):
+    """A notebook tab whose content scrolls with a scroll bar on the right when the window is smaller than the
+    content (it fills the tab, as before, when there is room). Returns the content frame. The mouse wheel scrolls
+    the page, except over a box that scrolls by itself (text, lists, the tomogram grid)."""
+    page = tk.Frame(nb, bg=bg)
+    nb.add(page, text=title)
+    canvas = tk.Canvas(page, bg=bg, highlightthickness=0)
+    sb = ttk.Scrollbar(page, orient='vertical', command=canvas.yview)
+    canvas.configure(yscrollcommand=sb.set)
+    sb.pack(side='right', fill='y')
+    canvas.pack(side='left', fill='both', expand=True)
+    inner = tk.Frame(canvas, bg=bg)
+    win = canvas.create_window((0, 0), window=inner, anchor='nw')
+
+    def fit(e=None):
+        w, h = canvas.winfo_width(), canvas.winfo_height()
+        need = inner.winfo_reqheight()
+        canvas.itemconfigure(win, width=w, height=max(h, need))
+        canvas.configure(scrollregion=(0, 0, w, max(h, need)))
+    canvas.bind('<Configure>', fit)
+    inner.bind('<Configure>', lambda e: canvas.after_idle(fit))
+    page._scroll_canvas = canvas
+    if not getattr(root, '_page_wheel', False):
+        root._page_wheel = True
+
+        def wheel(e):
+            try:
+                w = e.widget if not isinstance(e.widget, str) else root.nametowidget(e.widget)
+                cur = root.nametowidget(nb.select())
+            except Exception:
+                return
+            c = getattr(cur, '_scroll_canvas', None)
+            if c is None or c.yview() == (0.0, 1.0):
+                return
+            x = w
+            while x is not None and x is not cur:                  # a box that scrolls by itself: leave it
+                if x is not c and x.winfo_class() in OWN_WHEEL:
+                    return
+                x = getattr(x, 'master', None)
+            if x is None:                                         # not on this tab (a dialog, another window)
+                return
+            c.yview_scroll(-1 if (getattr(e, 'num', 0) == 4 or getattr(e, 'delta', 0) > 0) else 1, 'units')
+        for ev in ('<Button-4>', '<Button-5>', '<MouseWheel>'):
+            root.bind_all(ev, wheel, add='+')
+    body = tk.Frame(inner, bg=bg)
+    body.pack(fill='both', expand=True, padx=padx, pady=pady)
+    return body
+
+
+def text_box(tk, ttk, parent, height, font):
+    """The dark output box with its own scroll bar."""
+    f = tk.Frame(parent, bg='#1e1f24')
+    f.pack(fill='both', expand=True)
+    t = tk.Text(f, height=height, wrap='word', font=font, bg='#1e1f24', fg='#e6e6e6',
+                insertbackground='#e6e6e6', relief='flat', padx=8, pady=6)
+    sb = ttk.Scrollbar(f, orient='vertical', command=t.yview)
+    t.configure(yscrollcommand=sb.set)
+    sb.pack(side='right', fill='y')
+    t.pack(side='left', fill='both', expand=True)
+    return t
+
+
 def build(root, nb, tk, ttk, messagebox, filedialog):
     """Add the Tools tab to the notebook nb. Returns (stop, busy) for closing the window."""
-    page = tk.Frame(nb, bg='#f4f5f7')
-    nb.add(page, text='Tools')
-    body = tk.Frame(page, bg='#f4f5f7')
-    body.pack(fill='both', expand=True, padx=40, pady=4)
+    body = scroll_page(root, nb, tk, ttk, 'Tools', '#f4f5f7', 40, 4)
     import tkinter.font as tkfont
     fam = tkfont.nametofont('TkDefaultFont').actual('family')     # a tuple ('TkDefaultFont', 10) is no font
     mono = tkfont.nametofont('TkFixedFont').actual('family')
@@ -369,9 +431,7 @@ def build(root, nb, tk, ttk, messagebox, filedialog):
 
     # -- card 3: log --
     _, c3 = card('Install log', expand=True)
-    out = tk.Text(c3, height=4, wrap='word', font=(mono, 9), bg='#1e1f24', fg='#e6e6e6',
-                  insertbackground='#e6e6e6', relief='flat', padx=8, pady=6)
-    out.pack(fill='both', expand=True)
+    out = text_box(tk, ttk, c3, 4, (mono, 9))
     run = {'proc': None, 'checked': None, 'state': {}}
 
     def say(text):
