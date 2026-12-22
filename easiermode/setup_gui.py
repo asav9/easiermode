@@ -237,13 +237,16 @@ def command(folder, no_ma=False, apply=False, conda_base=None, site=None, tools=
 
 
 def failure_reason(text):
-    """The most useful line of an install log that failed: the last STOP / ERROR / WARN line, else the last
-    non-empty line. '' for an empty log."""
-    lines = [l.strip() for l in text.splitlines() if l.strip()]
-    for key in ('STOP', 'ERROR', 'WARN'):
-        hit = [l for l in lines if l.startswith(key)]
-        if hit:
-            return hit[-1]
+    """The most useful line of a log that failed: the last STOP line (the scripts name the cause there), else the
+    FIRST ERROR line (later ones are often only its effect, e.g. "segment is not started"), else the last non-empty
+    line (e.g. the last line of a Python traceback). '' for an empty log."""
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    stop = [ln for ln in lines if ln.startswith('STOP')]
+    if stop:
+        return stop[-1]
+    err = [ln for ln in lines if ln.startswith('ERROR')]
+    if err:
+        return err[0]
     return lines[-1] if lines else ''
 
 
@@ -258,8 +261,7 @@ def fmt_elapsed(sec):
 
 
 def log_path(home=None, now=None):
-    """Where an install log is kept: ~/.easiermode/install_logs/install_<time>.log"""
-    import time
+    """Where the output of an install is kept: ~/.easiermode/install_logs/install_<date>_<time>.log"""
     d = os.path.join(home or os.path.expanduser('~'), '.easiermode', 'install_logs')
     return os.path.join(d, 'install_%s.log' % time.strftime('%Y%m%d_%H%M%S', time.localtime(now)))
 
@@ -297,6 +299,7 @@ def scroll_page(root, nb, tk, ttk, title, bg, padx, pady):
     canvas.bind('<Configure>', fit)
     inner.bind('<Configure>', lambda e: canvas.after_idle(fit))
     page._scroll_canvas = canvas
+    page._scroll_fit = fit
     if not getattr(root, '_page_wheel', False):
         root._page_wheel = True
 
@@ -311,7 +314,7 @@ def scroll_page(root, nb, tk, ttk, title, bg, padx, pady):
                 return
             x = w
             while x is not None and x is not cur:                  # a box that scrolls by itself: leave it
-                if x is not c and x.winfo_class() in OWN_WHEEL:
+                if x is not c and x.winfo_class() in OWN_WHEEL and not getattr(x, '_wheel_scrolls_page', False):
                     return
                 x = getattr(x, 'master', None)
             if x is None:                                         # not on this tab (a dialog, another window)
@@ -322,6 +325,18 @@ def scroll_page(root, nb, tk, ttk, title, bg, padx, pady):
     body = tk.Frame(inner, bg=bg)
     body.pack(fill='both', expand=True, padx=padx, pady=pady)
     return body
+
+
+def refit(widget):
+    """Tell the scrolling page that holds widget that its content changed height (a card grew, shrank or folded):
+    the page's own size does not change then, so it would not notice by itself."""
+    w = widget
+    while w is not None:
+        f = getattr(w, '_scroll_fit', None)
+        if f:
+            w.after_idle(f)
+            return
+        w = getattr(w, 'master', None)
 
 
 def text_box(tk, ttk, parent, height, font):
@@ -458,7 +473,7 @@ def build(root, nb, tk, ttk, messagebox, filedialog):
     pct = tk.StringVar(value='0 %')
     tk.Label(top2, textvariable=pct, font=BOLD, fg='#4C7DF0', bg='white').pack(side='right')
     elapsed = tk.StringVar(value='')
-    tk.Label(top2, textvariable=elapsed, font=SMALL, fg='#6b7280', bg='white').pack(side='right', padx=(0, 10))
+    tk.Label(top2, textvariable=elapsed, font=SMALL, fg='#6B7A90', bg='white').pack(side='right', padx=(0, 10))
     pbar = ttk.Progressbar(top2, maximum=100, length=200)
     pbar.pack(side='right', padx=8)
     badges, details = {}, {}
@@ -482,9 +497,9 @@ def build(root, nb, tk, ttk, messagebox, filedialog):
     status = tk.StringVar(value='')
 
     # -- card 3: log --
-    _, c3 = card('Install log', expand=True)
+    top3, c3 = card('Install log', expand=True)
     out = text_box(tk, ttk, c3, 4, (mono, 10))
-    run = {'proc': None, 'checked': None, 'state': {}, 'log': None, 't0': None}
+    run = {'proc': None, 'checked': None, 'state': {}, 'log': None, 'log_path': None, 't0': None}
 
     def say(text):
         out.insert('end', text)
@@ -497,13 +512,12 @@ def build(root, nb, tk, ttk, messagebox, filedialog):
                 run['log'] = None
 
     def open_log():
-        """Keep what the install printed in ~/.easiermode/install_logs/ (to send to someone who helps)."""
+        """Keep what a real install prints in ~/.easiermode/install_logs/ (to send to whoever helps)."""
         close_log()
         p = log_path()
         try:
             os.makedirs(os.path.dirname(p), exist_ok=True)
-            run['log'] = open(p, 'w')
-            run['log_path'] = p
+            run['log'], run['log_path'] = open(p, 'w'), p
         except OSError:
             run['log'] = None
 
@@ -516,11 +530,9 @@ def build(root, nb, tk, ttk, messagebox, filedialog):
         run['log'] = None
 
     def tick():
-        if run['t0'] is None:
-            elapsed.set('')
-            return
-        elapsed.set('running for ' + fmt_elapsed(time.time() - run['t0']))
-        root.after(1000, tick)
+        if run['t0'] is not None:
+            elapsed.set('running for ' + fmt_elapsed(time.time() - run['t0']))
+            root.after(1000, tick)
 
     def begin_timer():
         if run['t0'] is None:
@@ -532,10 +544,21 @@ def build(root, nb, tk, ttk, messagebox, filedialog):
             elapsed.set('took ' + fmt_elapsed(time.time() - run['t0']))
             run['t0'] = None
 
+    def kept():
+        if not run['log_path']:
+            return ''
+        home = os.path.expanduser('~')
+        p = '~' + run['log_path'][len(home):] if run['log_path'].startswith(home + os.sep) else run['log_path']
+        return ' The log is kept in %s.' % p
+
     def copy_log():
+        if not out.get('1.0', 'end').strip():
+            status.set('The log is empty.')
+            return
         root.clipboard_clear()
         root.clipboard_append(out.get('1.0', 'end').strip())
-        status.set('The log is copied. (Also kept in %s)' % run.get('log_path', '~/.easiermode/install_logs'))
+        status.set('The log is copied: paste it in a message to whoever helps.' + kept())
+    ttk.Button(top3, text='Copy log', command=copy_log).pack(side='right')
 
     def mark(step, st, detail=None):
         run['state'][step] = st
@@ -626,6 +649,8 @@ def build(root, nb, tk, ttk, messagebox, filedialog):
                                           if have else '', name)):
             return
         out.delete('1.0', 'end')
+        open_log()
+        begin_timer()
         set_busy(True)
         status.set('%s: checking ...' % what)
         env = dict(os.environ, PYTHONNOUSERSITE='1')
@@ -634,7 +659,7 @@ def build(root, nb, tk, ttk, messagebox, filedialog):
             env.setdefault('CONDA_OVERRIDE_CUDA', '12.9')     # as easy_install.sh: no GPU needed to install
 
         def job():
-            code = 1
+            code, text = 1, ''
             for apply in (False, True):
                 argv = tool_command(tools, name, apply, find_conda())
                 root.after(0, say, '$ %s\n' % ' '.join(argv))
@@ -645,28 +670,36 @@ def build(root, nb, tk, ttk, messagebox, filedialog):
                                           stderr=subprocess.STDOUT, text=True, bufsize=1, env=env,
                                           start_new_session=True)
                 except OSError as e:
+                    text += 'ERROR: %s\n' % e
                     root.after(0, say, 'ERROR: %s\n' % e)
                     break
                 run['proc'] = pr
                 for line in pr.stdout:
+                    text += line
                     root.after(0, say, line)
                 code = pr.wait()
                 run['proc'] = None
                 if code:
                     break
-            root.after(0, tool_done, what, apply, code)
+            root.after(0, tool_done, what, apply, code, text)
         threading.Thread(target=job, daemon=True).start()
 
-    def tool_done(what, apply, code):
+    def tool_done(what, apply, code, text=''):
+        end_timer()
+        close_log()
         set_busy(False)
         show_inuse()
         show_state()
         if code == 0:
             status.set('Done: %s.' % what)
         elif not apply:
-            status.set('%s: the check found a problem (see the log). Nothing was changed.' % what)
+            why = failure_reason(text)
+            status.set('%s: the check found a problem%s. Nothing was changed.' % (what, ': ' + why if why else
+                                                                                  ' (see the log)'))
         else:
-            status.set('%s stopped (exit %d): the old version is back; see the log.' % (what, code))
+            why = failure_reason(text)
+            status.set('%s stopped (exit %d)%s. The old version is back.%s' % (what, code, ': ' + why if why else '',
+                                                                             kept()))
 
     def finish(apply, code, text, step):
         if run.pop('auto', False) and not apply and code == 0 and 'RESULT: dry-run' in text:
@@ -690,8 +723,8 @@ def build(root, nb, tk, ttk, messagebox, filedialog):
                 why = failure_reason(text)
                 auto_btn.config(text='Retry install')
                 status.set('Stopped (exit %d)%s. Fix the cause, then press "Retry install": finished steps are '
-                           'skipped. The log is kept in %s (button "Copy log").' % (
-                               code, ': ' + why if why else '', run.get('log_path', '~/.easiermode/install_logs')))
+                           'skipped. "Copy log" copies the log for whoever helps.%s' % (
+                               code, ': ' + why if why else '', kept()))
             run['checked'] = None
         elif code == 0 and 'RESULT: dry-run' in text:
             run['checked'] = settings()
@@ -761,7 +794,6 @@ def build(root, nb, tk, ttk, messagebox, filedialog):
     stop_btn.pack(side='left')
     open_btn = ttk.Button(bar, text='Open the full easiermode window', command=open_full)
     open_btn.pack(side='left', padx=6)
-    ttk.Button(bar, text='Copy log', command=copy_log).pack(side='left')
     tk.Label(c2, textvariable=status, font=FONT, fg='#4C7DF0', bg='white', justify='left', wraplength=960).grid(
         row=3, column=0, columnspan=2, sticky='w', pady=(6, 0))
 

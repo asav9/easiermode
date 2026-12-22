@@ -20,6 +20,7 @@ import sys
 import threading
 
 from . import config as cfgmod
+from .setup_gui import failure_reason
 
 DENOISE = ('off', 'cryocare', 'icecream', 'cryocare_icecream', 'iso', 'ddw', 'n2n')
 DENOISE_HELP = {'off': 'no denoising',
@@ -496,6 +497,7 @@ def main(work=None):
                         command=lambda: follow(auto.get())).pack(side='right', padx=10)
         tk.Label(head, textvariable=note, font=(FAM, 10), fg=GRAY, bg=CARD).pack(side='right', padx=8)
         cv = tk.Canvas(inner, bg=CARD, highlightthickness=0, height=150)
+        cv._wheel_scrolls_page = True        # a drawing that does not scroll: the wheel scrolls the page
         cv.pack(fill='x')
         st = {'busy': False, 'follow': False, 'rows': None, 'clock': None, 'tick': None, 'clock_text': '',
               'msg': 'Give the working folder, then press Refresh.'}
@@ -529,6 +531,9 @@ def main(work=None):
             cv.create_text(cx, cy - 6, text='%s%%' % o if o is not None else '--', font=(FAM, 18, 'bold'), fill=HEAD)
             cv.create_text(cx, cy + 18, text='whole run', font=(FAM, 9), fill=GRAY)
             y = 112
+            import tkinter.font as tkfont
+            fb = tkfont.Font(cv, family=FAM, size=12, weight='bold')
+            bx = max([300] + [40 + fb.measure(pretty_stage(r[0])) + 24 for r in rows])   # long folder names: no overlap
             for i, (stage, state, detail, pc) in enumerate(rows):
                 y += 38
                 ix = 14
@@ -548,7 +553,6 @@ def main(work=None):
                 dark = state == 'done' or run_row
                 cv.create_text(40, y, text=pretty_stage(stage), font=(FAM, 12, 'bold' if run_row else 'normal'),
                                fill=HEAD if dark else GRAY, anchor='w')
-                bx = 300
                 if run_row and pc is not None:
                     cv.create_rectangle(bx, y - 5, bx + 220, y + 5, fill=theme.ACC2, outline='')
                     cv.create_rectangle(bx, y - 5, bx + 220 * min(pc, 100) / 100.0, y + 5, fill=theme.ACC, outline='')
@@ -556,8 +560,11 @@ def main(work=None):
                 else:
                     cv.create_text(bx, y, text={'done': 'done', 'not started': 'waiting', 'skipped': 'skipped'}.get(
                         state, state), font=(FAM, 11), fill=theme.OK if state == 'done' else GRAY, anchor='w')
-                cv.create_text(w - 4, y, text=detail, font=(FAM, 10), fill=GRAY, anchor='e', width=w - 600)
-            cv.configure(height=y + 30)
+                cv.create_text(w - 4, y, text=detail, font=(FAM, 10), fill=GRAY, anchor='e', width=max(120, w - bx - 300))
+            if int(cv.cget('height')) != y + 30:
+                cv.configure(height=y + 30)
+                from .setup_gui import refit
+                refit(cv)                                   # the page scrolls further when the list grows
         cv.bind('<Configure>', draw)
 
         def refresh():
@@ -703,9 +710,9 @@ def main(work=None):
     ttk.Checkbutton(cp, text='Segment these features (as many as you like):', variable=var['segment']).grid(
         row=3, column=1, columnspan=3, sticky='w', pady=(6, 2))
     feature_picker(cp, var['features']).grid(row=4, column=1, columnspan=3, sticky='w')
-    (proj_refresh, proj_follow, pclock_start, pclock_feed,
-     pclock_stop) = progress_panel(pbody)                       # ring + stages, above the commands
     bh, cc = card(pbody, 'Commands', expand=True)
+    (proj_refresh, proj_follow, pclock_start, pclock_feed,
+     pclock_stop) = progress_panel(pbody)                       # ring + stages, below the commands
     btn = ttk.Frame(bh)
     btn.pack(side='right')
     rrow = ttk.Frame(cc)
@@ -809,13 +816,12 @@ def main(work=None):
         pbusy(False)
         pclock_stop(code)
         proj_follow(False)
-        from .setup_gui import failure_reason
         why = failure_reason(text) if code else ''
         if apply:
             psay('\n== finished with exit code %d ==\n' % code)
-            if code and why:
+            if why:
                 psay('== most likely cause: %s\n== Fix it and press Run again: finished steps are not redone. '
-                     '"Copy log" copies this box (for whoever helps). ==\n' % why)
+                     '"Copy" copies this box for whoever helps. ==\n' % why)
             prun['dry'] = None
         elif code == 0 and dry_run_ok(text):
             prun['dry'] = (cmd, text)
@@ -869,7 +875,6 @@ def main(work=None):
     prun_btn.pack(side='left', padx=6)
     pstop_btn = ttk.Button(rb, text='Stop', command=pstop, state='disabled')
     pstop_btn.pack(side='left')
-    ttk.Button(rb, text='Copy log', command=copy_all).pack(side='left', padx=6)
 
     # ---------------- Post tab ----------------
     qbody = page('Post: denoise / segment')
@@ -903,9 +908,9 @@ def main(work=None):
     ttk.Radiobutton(srow, text='raw tomograms', value='raw', variable=var['p_seg_input']).pack(side='left')
     ttk.Label(srow, text='   -> segmented/', style='Hint.TLabel').pack(side='left')
     feature_picker(cs, var['p_features']).pack(anchor='w', pady=(4, 0))
-    (post_refresh, post_follow, qclock_start, qclock_feed,
-     qclock_stop) = progress_panel(qbody)                       # ring + stages, above the run card
     qh, cr = card(qbody, 'Run', expand=True)
+    (post_refresh, post_follow, qclock_start, qclock_feed,
+     qclock_stop) = progress_panel(qbody)                       # ring + stages, below the run card
     which = ttk.Frame(cr)
     which.pack(fill='x', pady=(0, 4))
     ttk.Label(which, text='Tilt series:  ').pack(side='left')
@@ -981,8 +986,12 @@ def main(work=None):
         set_busy(False)
         qclock_stop(code)
         post_follow(False)
+        why = failure_reason(text) if code else ''
         if apply:
             say('== finished with exit code %d ==\n' % code)
+            if why:
+                say('== most likely cause: %s\n== Fix it and press Run again: finished tomograms are kept. '
+                    '"Copy log" copies this box for whoever helps. ==\n' % why)
             run['dry'] = None
         elif code == 0 and dry_run_ok(text):
             run['dry'] = (cmds, w, text)
@@ -990,6 +999,8 @@ def main(work=None):
         else:
             run['dry'] = None
             say('== the dry-run found a problem (see above); fix it before running ==\n')
+            if why:
+                say('== most likely cause: %s ==\n' % why)
         run_btn.config(state='normal' if run['dry'] else 'disabled')
 
     def dry():
@@ -1031,6 +1042,11 @@ def main(work=None):
     run_btn.pack(side='left')
     stop_btn = ttk.Button(qb, text='Stop', command=stop, state='disabled')
     stop_btn.pack(side='left', padx=6)
+
+    def copy_post_log():
+        root.clipboard_clear()
+        root.clipboard_append(pout.get('1.0', 'end').strip())
+    ttk.Button(qb, text='Copy log', command=copy_post_log).pack(side='left')
 
     seen = {'work': None}
 
