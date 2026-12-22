@@ -390,18 +390,24 @@ easiermode gui
 MissAlignment pretrained +3 min per tilt series; denoise about 3 min per tomogram (tta 4, measured on an L40S); segment 1-3 min per
 tomogram per feature. Disk about 11 GB per tilt series. HPC jobs may run at most 24 h.
 
-**4a. Test scope only: pick 2 tilt series.** List the tilt-series names and put two of them in a text file
-(if the data mixes TS numbers with 1 and 2 digits, pick one of each, e.g. TS_1_ts_001 and
-TS_10_ts_001, so the test covers it):
+**4a. Test scope only: pick 2 tilt series.** `easiermode picktest` picks 2 usable tilt series with different TS
+numbers (at least 10 tilts and every movie frame found; when the data mixes TS numbers with 1 and 2 digits, one
+of each, e.g. TS_1_ts_001 and TS_10_ts_001, so the test also covers the padded names) and writes the keep list
+next to the working folder. The pick looks random but is the same every time for the same dataset, so the
+dry-run and the real run agree (`--seed <number>` gives another pick; `--n` another count). Dry-run first, then
+`--apply`:
 ```bash
-ls <raw> | grep -E '_ts_[0-9]+\.mrc\.mdoc$' | sed 's/\.mrc\.mdoc$//' | head -40
-printf '<name1>\n<name2>\n' > <work>.keep_2ts.txt      # e.g. TS_1_ts_001
+easiermode picktest --src <raw> --work <work>             # shows the pick, writes nothing
+easiermode picktest --src <raw> --work <work> --apply     # writes <work>.keep_2ts.txt
 ```
+In the GUI the **Test run (2 tilt series)** button on the Project tab does this and then a dry-run, and asks
+once before it starts the run (the Keep list field then holds the file; empty it for the whole dataset).
+By hand it also works: put two names in a text file, one per line (`ls <raw> | grep -E '_ts_[0-9]+\.mrc\.mdoc$'`).
 
 **4b-4g in ONE command: `easiermode run`.** It does init, link, link check, gain, wrapper and the
 reconstruction in order. Each step checks first; `run` stops at the first real problem and says at which step.
 Steps already done (same project file, links there, gain written, easymode patched) are fine, so after a fix the
-same command can simply be run again. For a test add `--keep <work>.keep_2ts.txt`. The gain reference is found
+same command can simply be run again. For a test add `--keep <work>.keep_2ts.txt` (made by 4a). The gain reference is found
 automatically (`--gain <file>` for another one, `--gain none` if the movies need none). Several gain files: it
 takes the one in use when the tilt series were collected (SerialEM puts the time it was first used in the name,
 e.g. `..._Oct16_11.04.53.dm4`; compared with `DateTime` in the mdocs) and prints `WARN: gain:` with its choice;

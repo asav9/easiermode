@@ -720,7 +720,7 @@ def main(work=None):
     ttk.Label(rrow, text='Run it here:', style='Bold.TLabel').pack(side='left')
     rb = ttk.Frame(rrow)
     rb.pack(side='left', padx=8)
-    ttk.Label(rrow, text='Dry-run = the plan, changes nothing. Run asks first. On an HPC login node it writes the '
+    ttk.Label(rrow, text='Dry-run = the plan, changes nothing. Run asks first. Test run = 2 tilt series, then Run asks. On an HPC login node it writes the '
                          'Slurm job for the reconstruction.', style='Hint.TLabel', wraplength=520).pack(side='right')
     out = dark_text(cc, 10)
 
@@ -786,6 +786,8 @@ def main(work=None):
 
     def pstart(cmd, apply):
         out.delete('1.0', 'end')
+        if prun.get('note'):                     # the test set picked by the Test run button
+            psay(prun.pop('note'))
         argv = [sys.executable, '-m', 'easiermode.cli'] + shlex.split(cmd)[1:] + (['--apply'] if apply else [])
 
         def job():
@@ -813,6 +815,7 @@ def main(work=None):
         threading.Thread(target=job, daemon=True).start()
 
     def pdone(cmd, apply, text, code):
+        auto_go = prun.pop('test', False) and not apply    # Test run button: after a good dry-run, ask and start
         pbusy(False)
         pclock_stop(code)
         proj_follow(False)
@@ -832,11 +835,15 @@ def main(work=None):
             if why:
                 psay('== most likely cause: %s ==\n' % why)
         prun_btn.config(state='normal' if prun['dry'] else 'disabled')
+        if auto_go and prun['dry']:
+            root.after(200, pgo)
 
     def pdry():
         c = run_cmd()
         if c:
             pstart(c, False)
+        else:
+            prun.pop('test', None)               # no automatic start after a dry-run that could not begin
 
     def pgo():
         c = run_cmd()
@@ -852,9 +859,13 @@ def main(work=None):
                     {'pretrained': ', + about 2 h for MissAlignment (pretrained)',
                      'train': ', + DAYS of GPU for MissAlignment training'}.get(v['missalignment'], ''),
                     ', + about 3 min per tomogram for denoising' if v['denoise'] != 'off' else ''))
-        if not messagebox.askokcancel('Start?', 'This starts:\n\n%s --apply\n\n%s\n\n%s\n\nIt runs while this window '
-                                      'is open; closing the window stops it (finished steps are kept; the same Run '
-                                      'continues).' % (c, '\n'.join(plan), cost)):
+        lead = ''
+        if prun.get('test_names') and v['keep'].strip() == prun.get('test_keep'):
+            lead = 'TEST RUN on %s (keep list %s).\nAfter it, run the whole dataset with an empty Keep list.\n\n' % (
+                ' and '.join(prun['test_names']), prun['test_keep'])
+        if not messagebox.askokcancel('Start?', '%sThis starts:\n\n%s --apply\n\n%s\n\n%s\n\nIt runs while this '
+                                      'window is open; closing the window stops it (finished steps are kept; the '
+                                      'same Run continues).' % (lead, c, '\n'.join(plan), cost)):
             return
         pstart(c, True)
 
@@ -864,8 +875,59 @@ def main(work=None):
                                                                'the same Run continues later.'):
             pr.terminate()          # SIGTERM: easiermode stops its child programs and marks the run STOP
 
+    def ptest():
+        """Test run: pick 2 tilt series with different TS numbers, write the keep list next to the working folder,
+        dry-run, and (after a good dry-run) ask once and start. The keep list stays in the form afterwards."""
+        if prun['proc']:
+            return
+        v = values()
+        bad = check(v)
+        if bad:
+            out.delete('1.0', 'end')
+            psay('Please fix:\n' + '\n'.join('  - ' + b for b in bad) + '\n')
+            return
+        from . import testpick as tp
+        src, work = v['src'].strip(), v['work'].strip().rstrip('/')
+        out.delete('1.0', 'end')
+        psay('Picking 2 tilt series with different TS numbers from %s ...\n(reads the mdocs only; on a big '
+             'dataset this takes a moment)\n' % src)
+        pbusy(True)
+
+        def job():
+            try:
+                res = tp.pick_test_series(src, 2)
+            except Exception as e:              # a folder that cannot be read, ...
+                res = {'error': str(e)}
+            root.after(0, ptest_picked, res, work)
+        threading.Thread(target=job, daemon=True).start()
+
+    def ptest_picked(res, work):
+        from . import testpick as tp
+        pbusy(False)
+        names = res.get('names') or []
+        if res.get('error') or len(names) < 2:
+            psay('\nERROR: %s\n' % (res.get('error') or 'only %d usable tilt series found; a test needs 2 with '
+                                      'different TS numbers.' % len(names)))
+            for nm, why in sorted((res.get('skipped') or {}).items())[:8]:
+                psay('  not usable: %s (%s)\n' % (nm, why))
+            return
+        keep = tp.default_keep_path(work, 2)
+        try:
+            tp.write_keep_list(names, keep)
+        except OSError as e:
+            psay('\nERROR: cannot write the keep list %s: %s\n' % (keep, e))
+            return
+        var['keep'].set(keep)
+        prun.update(test=True, test_names=names, test_keep=keep)
+        prun['note'] = 'Test set (TS numbers %s):\n%s\nKeep list written: %s\n%s\n' % (
+            ' and '.join(str(res['info'][n][0]) for n in names),
+            ''.join('  %s (%d tilts)\n' % (n, res['info'][n][1]) for n in names), keep,
+            ''.join('Note: %s\n' % t for t in res['notes']))
+        pdry()
+
     def pbusy(b):
         pdry_btn.config(state='disabled' if b else 'normal')
+        ptest_btn.config(state='disabled' if b else 'normal')
         prun_btn.config(state='disabled')
         pstop_btn.config(state='normal' if b else 'disabled')
 
@@ -873,6 +935,8 @@ def main(work=None):
     pdry_btn.pack(side='left')
     prun_btn = ttk.Button(rb, text='Run', command=pgo, state='disabled', style='Accent.TButton')
     prun_btn.pack(side='left', padx=6)
+    ptest_btn = ttk.Button(rb, text='Test run (2 tilt series)', command=ptest)
+    ptest_btn.pack(side='left', padx=(0, 6))
     pstop_btn = ttk.Button(rb, text='Stop', command=pstop, state='disabled')
     pstop_btn.pack(side='left')
 

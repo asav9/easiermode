@@ -77,7 +77,7 @@ Optional (add before `--apply`):
 | `--missalignment` | off | `pretrained` (refined alignment, +3 min per tilt series) |
 | `--denoise` | off | `iso` (recommended), `ddw`, `n2n` |
 | `--segment` | off | e.g. `membrane,ribosome` |
-| `--keep <file>` | all | a text file with 2 tilt-series names: a quick test first |
+| `--keep <file>` | all | a text file with 2 tilt-series names: a quick test first; `easiermode picktest --src <raw> --work <work> --apply` writes it (2 usable tilt series, different TS numbers); GUI: Test run button |
 
 Check in the output: the `gain reference` line (and any `WARN: gain:` line) names the right gain file; it ends
 with `RESULT: easiermode run finished`. All GPUs of the session are used. Time: about 4 min per tilt series
