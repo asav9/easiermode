@@ -61,6 +61,11 @@ def cmd_run(args):
     return run_all(_init_kwargs(args), apply=args.apply, chain=args.chain, tools_root=args.tools_root)
 
 
+def cmd_picktest(args):
+    from .testpick import run_pick
+    return run_pick(args.src, work=args.work, out=args.out, n=args.n, seed=args.seed, apply=args.apply)
+
+
 def cmd_link(args):
     from .link import check_link, run_link
     cfg = _load(args)
@@ -331,6 +336,18 @@ def build_parser():
     s.add_argument('--apply', action='store_true',
                    help='run every step (on an HPC submit node: up to writing the batch job chain)')
     s.set_defaults(func=cmd_run)
+
+    s = sub.add_parser('picktest', help='pick 2 tilt series with different TS numbers for a first test run and write '
+                                        'the keep list for --keep (dry-run unless --apply)')
+    s.add_argument('--src', required=True, help='raw dataset folder (read only)')
+    s.add_argument('--work', default=None, help='project working folder: the keep list is written next to it as '
+                                                '<work>.keep_2ts.txt (or give --out)')
+    s.add_argument('--out', default=None, help='the keep list file to write (default: <work>.keep_<n>ts.txt)')
+    s.add_argument('--n', type=int, default=2, help='how many tilt series (default 2)')
+    s.add_argument('--seed', type=int, default=None,
+                   help='another pick (default: a pick that is the same every time for the same dataset)')
+    s.add_argument('--apply', action='store_true', help='write the keep list')
+    s.set_defaults(func=cmd_picktest)
 
     s = sub.add_parser('link', help='symlink raw movies into raw_frames/ and write clean mdocs (dry-run unless --apply)')
     s.add_argument('--config', default=None, help='path to easiermode.yaml (default: ./easiermode.yaml)')
