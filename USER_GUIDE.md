@@ -5,7 +5,7 @@ easiermode with its tools, and for most runs. This guide has every detail.
 
 **Install (the normal way, everyone):**
 ```bash
-git clone https://github.com/barca2625EM/easiermode.git <easiermode>
+git clone https://github.com/asav9/easiermode.git <easiermode>
 bash <easiermode>/scripts/easy_install.sh --apply
 ```
 or, with buttons instead of the second line: `bash <easiermode>/scripts/setup_gui.sh`, then "Install everything
