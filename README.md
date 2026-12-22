@@ -147,6 +147,25 @@ easiermode run --src <raw data folder> --work <new working folder> --apix <A per
 The first run also sets up your personal settings (`~/.easiermode/settings.yaml`) by itself.
 It ends with `RESULT: easiermode run finished`. Open the tomograms (Step 6) and check that they look right.
 
+### The window (GUI): `easiermode gui`
+
+A window for the folders and options, instead of typing the commands. It needs a desktop session: a workstation,
+an Open OnDemand interactive desktop on an HPC, or `ssh -X`. A plain terminal says "no display".
+
+```bash
+source <your conda folder>/etc/profile.d/conda.sh    # only if `conda` is not found in a new terminal
+conda activate easiermode
+easiermode gui
+```
+
+- **Tools** tab: the tools in use (installed and tested versions), install or update a tool, connect them.
+  Before anything is installed (no easiermode env yet): `bash <easiermode>/scripts/setup_gui.sh`.
+- **Project** tab: raw data folder, a NEW working folder, pixel size, dose per tilt and the options. "Dry-run" shows
+  the plan and changes nothing; "Run" starts it after you confirm. On an HPC login node "Run" only prepares the
+  files and writes the Slurm job script for you to submit. "Copy log" copies the output box.
+- **Post** tab: denoise or segment tomograms that already exist.
+- **Tomograms** tab: look at the finished tomograms, compare versions, save a GIF.
+
 ### Step 5. Run the whole dataset
 
 Prefer a window to typing? `easiermode gui` asks for the folders and options and writes the commands below for

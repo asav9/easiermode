@@ -362,6 +362,25 @@ Installation is complete when 3b, 3c, 3d (0 FAIL) and 3e are done (or 3-0 ended 
 
 ## 4. Run a dataset
 
+**The window (GUI): `easiermode gui`**
+
+A window for the folders and options, instead of typing the commands. It needs a desktop session: a workstation,
+an Open OnDemand interactive desktop on an HPC, or `ssh -X`. A plain terminal says "no display".
+
+```bash
+source <conda folder>/etc/profile.d/conda.sh    # only if `conda` is not found in a new terminal
+conda activate easiermode
+easiermode gui
+```
+
+- **Tools** tab: the tools in use (installed and tested versions), install or update a tool, connect them.
+  Before anything is installed (no easiermode env yet): `bash <easiermode>/scripts/setup_gui.sh`.
+- **Project** tab: raw data folder, a NEW working folder, pixel size, dose per tilt and the options. "Dry-run" shows
+  the plan and changes nothing; "Run" starts it after you confirm. On an HPC login node "Run" only prepares the
+  files and writes the Slurm job script for you to submit. "Copy log" copies the output box.
+- **Post** tab: denoise or segment tomograms that already exist.
+- **Tomograms** tab: look at the finished tomograms, compare versions, save a GIF.
+
 **Cost** (measured on one RTX 6000 Ada): reconstruction about 4 min per tilt series (37 tilt series: 2.5 h);
 MissAlignment pretrained +3 min per tilt series; denoise about 3 min per tomogram (tta 4, measured on an L40S); segment 1-3 min per
 tomogram per feature. Disk about 11 GB per tilt series. HPC jobs may run at most 24 h.
