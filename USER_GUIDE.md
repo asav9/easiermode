@@ -3,8 +3,13 @@
 **Short version: `QUICKSTART.md` (one page: install, setup, run).** Enough when your lab already installed
 easiermode with its tools, and for most runs. This guide has every detail.
 
-**Beginners: the easiest way to install is one command** (your env + the tools + connecting them; section
-3-easy below). Use it unless you have a reason not to.
+**Install (the normal way, everyone):**
+```bash
+git clone https://github.com/asav9/easiermode.git <easiermode>
+bash <easiermode>/scripts/easy_install.sh --apply
+```
+or, with buttons instead of the second line: `bash <easiermode>/scripts/setup_gui.sh`, then "Install everything
+(automatic)". Details: section 3-easy. The rest of section 3 is the same, one step at a time.
 
 One guide, three ways to use it:
 
@@ -361,6 +366,25 @@ Installation is complete when 3b, 3c, 3d (0 FAIL) and 3e are done (or 3-0 ended 
 ---
 
 ## 4. Run a dataset
+
+**The window (GUI): `easiermode gui`**
+
+A window for the folders and options, instead of typing the commands. It needs a desktop session: a workstation,
+an Open OnDemand interactive desktop on an HPC, or `ssh -X`. A plain terminal says "no display".
+
+```bash
+source <conda folder>/etc/profile.d/conda.sh    # only if `conda` is not found in a new terminal
+conda activate easiermode
+easiermode gui
+```
+
+- **Tools** tab: the tools in use (installed and tested versions), install or update a tool, connect them.
+  Before anything is installed (no easiermode env yet): `bash <easiermode>/scripts/setup_gui.sh`.
+- **Project** tab: raw data folder, a NEW working folder, pixel size, dose per tilt and the options. "Dry-run" shows
+  the plan and changes nothing; "Run" starts it after you confirm. On an HPC login node "Run" only prepares the
+  files and writes the Slurm job script for you to submit. "Copy log" copies the output box.
+- **Post** tab: denoise or segment tomograms that already exist.
+- **Tomograms** tab: look at the finished tomograms, compare versions, save a GIF.
 
 **Cost** (measured on one RTX 6000 Ada): reconstruction about 4 min per tilt series (37 tilt series: 2.5 h);
 MissAlignment pretrained +3 min per tilt series; denoise about 3 min per tomogram (tta 4, measured on an L40S); segment 1-3 min per
